@@ -11,11 +11,11 @@
 		"test:watch": "vitest"
 	},
 	"devDependencies": {
-		"@cloudflare/vitest-plugin": "^1.10.1",
+		"@cloudflare/vitest-plugin": "^1.10.3",
 		"@types/node": "^22.20.7",
 		"typescript": "^5.9.3",
 		"vitest": "^5.1.2",
-		"wrangler": "^4.169.1"
+		"wrangler": "^4.171.0"
 	},
 	"dependencies": {
 		"@hono/zod-validator": "^0.7.6",
