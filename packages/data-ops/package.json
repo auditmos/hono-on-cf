@@ -31,7 +31,7 @@
 	"keywords": [],
 	"author": "",
 	"license": "MIT",
-	"packageManager": "pnpm@12.23.0",
+	"packageManager": "pnpm@12.26.0",
 	"dependencies": {
 		"@neondatabase/serverless": "^1.2.2",
 		"better-auth": "^1.7.29",
@@ -41,7 +41,7 @@
 	"devDependencies": {
 		"@types/node": "^22.20.7",
 		"drizzle-kit": "^0.31.11",
-		"postgres": "^3.4.9",
+		"postgres": "^3.4.10",
 		"tsx": "^4.23.15",
 		"typescript": "^5.9.3"
 	}
