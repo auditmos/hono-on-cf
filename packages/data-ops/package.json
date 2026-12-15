@@ -31,18 +31,18 @@
 	"keywords": [],
 	"author": "",
 	"license": "MIT",
-	"packageManager": "pnpm@12.26.0",
+	"packageManager": "pnpm@12.29.0",
 	"dependencies": {
 		"@neondatabase/serverless": "^1.2.2",
-		"better-auth": "^1.7.29",
+		"better-auth": "^1.7.30",
 		"drizzle-orm": "^0.45.4",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
-		"@types/node": "^22.20.7",
+		"@types/node": "^22.20.8",
 		"drizzle-kit": "^0.31.11",
-		"postgres": "^3.4.10",
-		"tsx": "^4.23.15",
+		"postgres": "^3.4.11",
+		"tsx": "^4.23.16",
 		"typescript": "^5.9.3"
 	}
 }
