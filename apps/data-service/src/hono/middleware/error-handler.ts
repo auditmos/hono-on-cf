@@ -74,7 +74,8 @@ function redact(text: string, secrets: string[]): string {
 
 function describeError(err: Error, secrets: string[]): UnhandledErrorRecord["error"] {
 	return {
-		name: err.name,
+		// Hono's HTTPException leaves `name` as "Error".
+		name: err instanceof HTTPException ? "HTTPException" : err.name,
 		message: redact(err.message, secrets),
 		...(err.stack ? { stack: redact(err.stack, secrets) } : {}),
 	};
@@ -106,6 +107,8 @@ export async function onErrorHandler(err: Error, c: Context) {
 	c.header("x-request-id", requestId);
 
 	if (err instanceof HTTPException) {
+		// A 4xx is an answer the API chose to give; only a 5xx is a failure.
+		if (err.status >= 500) logUnexpectedFailure(c, err, requestId);
 		const msg = await getHttpExceptionMessage(err);
 		return c.json({ error: msg, requestId }, toContentfulStatusCode(err.status));
 	}

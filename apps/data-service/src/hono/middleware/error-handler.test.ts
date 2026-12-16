@@ -190,4 +190,55 @@ describe("onErrorHandler logging", () => {
 
 		expect(logged.message).toBe("token [redacted]");
 	});
+
+	it("logs an HTTPException of 503 the same way and keeps its body", async () => {
+		const app = makeMountedApp(() => {
+			throw new HTTPException(503, { message: "Upstream down" });
+		});
+
+		const res = await app.request("/clients/42", { headers: { "x-request-id": "req-503" } });
+
+		expect(res.status).toBe(503);
+		expect(await res.json()).toEqual({ error: "Upstream down", requestId: "req-503" });
+		expect(loggedRecord()).toEqual({
+			message: "unhandled_error",
+			requestId: "req-503",
+			method: "GET",
+			route: "/clients/:id",
+			error: {
+				name: "HTTPException",
+				message: "Upstream down",
+				stack: expect.stringContaining("Upstream down"),
+			},
+		});
+	});
+
+	it("logs an HTTPException at the 500 bound", async () => {
+		const app = makeMountedApp(() => {
+			throw new HTTPException(500, { message: "Bound" });
+		});
+
+		const res = await app.request("/clients/42");
+
+		expect(res.status).toBe(500);
+		expect(loggedRecord()).toMatchObject({ error: { name: "HTTPException", message: "Bound" } });
+	});
+
+	it.each([
+		{ status: 401, message: "Unauthorized" },
+		{ status: 451, message: "Unavailable For Legal Reasons" }, // the highest 4xx Hono types
+	] as const)(
+		"never logs an HTTPException of $status and keeps its body",
+		async ({ status, message }) => {
+			const app = makeMountedApp(() => {
+				throw new HTTPException(status, { message });
+			});
+
+			const res = await app.request("/clients/42", { headers: { "x-request-id": "req-4xx" } });
+
+			expect(res.status).toBe(status);
+			expect(await res.json()).toEqual({ error: message, requestId: "req-4xx" });
+			expect(consoleError).not.toHaveBeenCalled();
+		},
+	);
 });

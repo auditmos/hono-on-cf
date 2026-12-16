@@ -111,4 +111,28 @@ describe("rateLimiter", () => {
 		expect(res.status).toBe(429);
 		expect(res.headers.get("Retry-After")).toBe("60");
 	});
+
+	it("never logs a rejection: a 429 is a deliberate answer, not a failure", async () => {
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const app = makeApp();
+			const ip = "203.0.113.7";
+			for (let i = 0; i < AUTH_LIMIT; i++) {
+				await req(app, ip);
+			}
+
+			const res = await app.request(
+				"/test",
+				{ headers: { "cf-connecting-ip": ip, "x-request-id": "req-429-quiet" } },
+				env,
+			);
+
+			expect(res.status).toBe(429);
+			expect(res.headers.get("Retry-After")).toBe("60");
+			expect(await res.json()).toEqual({ error: "Too many requests", requestId: "req-429-quiet" });
+			expect(consoleError).not.toHaveBeenCalled();
+		} finally {
+			consoleError.mockRestore();
+		}
+	});
 });
