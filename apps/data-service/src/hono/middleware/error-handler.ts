@@ -89,14 +89,17 @@ function httpExceptionError(err: HTTPException, prepared: PreparedBody, status: 
 /** Headers this answer sets itself: the body is JSON, and the request id is the request's own. */
 const ANSWER_OWN_HEADERS = new Set(["content-type", "content-length", "x-request-id"]);
 
-/** A prepared response's headers (e.g. `Retry-After`, each `Set-Cookie`), but not those this answer sets itself. */
-function preparedHeaders(err: HTTPException): Headers | undefined {
-	if (!err.res) return undefined;
-	const kept = new Headers();
+/**
+ * A prepared response's headers (e.g. `Retry-After`), but not those this answer
+ * sets itself, written on the context: each `Set-Cookie` adds to those set
+ * before the throw, any other name replaces the value set before it.
+ */
+function keepPreparedHeaders(c: Context, err: HTTPException): void {
+	if (!err.res) return;
 	for (const [name, value] of err.res.headers) {
-		if (!ANSWER_OWN_HEADERS.has(name.toLowerCase())) kept.append(name, value);
+		const key = name.toLowerCase();
+		if (!ANSWER_OWN_HEADERS.has(key)) c.header(name, value, { append: key === "set-cookie" });
 	}
-	return kept;
 }
 
 interface UnhandledErrorRecord {
@@ -204,8 +207,11 @@ export async function onErrorHandler(err: Error, c: Context) {
 			...(field.success && field.data !== undefined ? { field: field.data } : {}),
 			requestId,
 		};
-		// Hono merges a ResponseInit's headers into the context's: `Set-Cookie` adds up, any other name replaces.
-		return c.json(body, { status, headers: preparedHeaders(err) });
+		// Onto the context, not the answer's init: once `c.res` exists (CORS writes it
+		// before the route runs), Hono's `c.res` setter puts the context's headers
+		// back over whatever this returns.
+		keepPreparedHeaders(c, err);
+		return c.json(body, status);
 	}
 
 	// Never `err.message`: a Drizzle error's message is the SQL and its parameters.

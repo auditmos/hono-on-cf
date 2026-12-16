@@ -2,16 +2,27 @@ import { ErrorResponseSchema } from "@repo/data-ops/errors";
 import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
+import { createCorsMiddleware } from "./cors";
 import { onErrorHandler } from "./error-handler";
 
 // How onErrorHandler renders an HTTPException. Logging and the generic 500 are
 // in error-handler.test.ts.
 
+/**
+ * "with CORS" mounts `createCorsMiddleware()` where `app.ts` does. CORS writes
+ * `c.res` before the route runs, and once `c.res` exists Hono's setter merges
+ * the context's headers back over whatever `onErrorHandler` answers.
+ */
+type Stack = "bare" | "with CORS";
+
+const STACKS: Stack[] = ["bare", "with CORS"];
+
 /** `throwSomething` gets the context, so a test can set headers on it before the throw. */
-const makeApp = (throwSomething: (c: Context) => never) => {
+const makeApp = (throwSomething: (c: Context) => never, stack: Stack = "bare") => {
 	const app = new Hono<{ Bindings: Env }>();
 	app.use("*", requestId());
 	app.onError(onErrorHandler);
+	if (stack === "with CORS") app.use("*", createCorsMiddleware());
 	app.get("/boom", (c) => {
 		throwSomething(c);
 	});
@@ -197,13 +208,20 @@ describe("onErrorHandler with an HTTPException", () => {
 	});
 });
 
-/** A 401 thrown after `setUp` ran on the context, built from a response with `headers` (and a JSON or text body). */
-const answerPrepared = (
+const ORIGIN = "http://localhost:5173"; // allowed by createCorsMiddleware in dev
+
+/**
+ * A 401 thrown after `setUp` ran on the context, built from a response with
+ * `headers` (and a JSON or text body), answered by the given stack. On the
+ * CORS stack it also checks CORS ran, or the row would prove nothing about it.
+ */
+const answerPrepared = async (
 	setUp: (c: Context) => void,
 	headers: [string, string][],
 	body: "json" | "text",
-) =>
-	makeApp((c) => {
+	stack: Stack,
+): Promise<Response> => {
+	const res = await makeApp((c) => {
 		setUp(c);
 		const prepared = new Headers();
 		for (const [name, value] of headers) prepared.append(name, value);
@@ -212,29 +230,38 @@ const answerPrepared = (
 				? Response.json({ error: "Who are you?" }, { status: 401, headers: prepared })
 				: new Response("Who are you?", { status: 401, headers: prepared });
 		throw new HTTPException(401, { res });
-	}).request("/boom", { headers: { "x-request-id": "req-headers" } });
+	}, stack).request(
+		"/boom",
+		{ headers: { "x-request-id": "req-headers", Origin: ORIGIN } },
+		{ CLOUDFLARE_ENV: "dev" },
+	);
+	if (stack === "with CORS") expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+	return res;
+};
 
-// The rule, as Hono's own `Context#newResponse` merges the headers of a
-// ResponseInit: every prepared header reaches the caller except the three the
-// answer sets itself; `Set-Cookie` values add up, every other name replaces
-// the value set on the context before the throw.
+// The rule: every prepared header reaches the caller except the three the
+// answer sets itself; `Set-Cookie` values add up, every other name replaces the
+// value set on the context before the throw. Every row runs on both stacks.
 describe("onErrorHandler with a prepared response's headers", () => {
 	const CONTEXT_COOKIES = [[], ["ctx=0"], ["ctx=0", "ctx2=1"]];
 	const PREPARED_COOKIES = [[], ["a=1"], ["a=1", "b=2"], ["a=1", "b=2", "c=3"]];
 	const BODIES = ["json", "text"] as const;
 	const COOKIE_CASES = CONTEXT_COOKIES.flatMap((context) =>
-		PREPARED_COOKIES.flatMap((prepared) => BODIES.map((body) => ({ context, prepared, body }))),
+		PREPARED_COOKIES.flatMap((prepared) =>
+			BODIES.flatMap((body) => STACKS.map((stack) => ({ context, prepared, body, stack }))),
+		),
 	);
 
 	it.each(COOKIE_CASES)(
-		"answers Set-Cookie $context then $prepared (context, then a prepared $body response)",
-		async ({ context, prepared, body }) => {
+		"answers Set-Cookie $context then $prepared (context, then a prepared $body response, $stack)",
+		async ({ context, prepared, body, stack }) => {
 			const res = await answerPrepared(
 				(c) => {
 					for (const cookie of context) c.header("Set-Cookie", cookie, { append: true });
 				},
 				prepared.map((cookie): [string, string] => ["Set-Cookie", cookie]),
 				body,
+				stack,
 			);
 
 			expect(res.status).toBe(401);
@@ -258,32 +285,40 @@ describe("onErrorHandler with a prepared response's headers", () => {
 		{ name: "X-Request-Id", context: "forged", prepared: ["forged"], expected: "req-headers" },
 	];
 
-	it.each(HEADER_CASES.flatMap((row) => BODIES.map((body) => ({ ...row, body }))))(
-		"answers $name: $expected from context $context and prepared $prepared ($body body)",
-		async ({ name, context, prepared, expected, body }) => {
+	const HEADER_ROWS = HEADER_CASES.flatMap((row) =>
+		BODIES.flatMap((body) => STACKS.map((stack) => ({ ...row, body, stack }))),
+	);
+
+	it.each(HEADER_ROWS)(
+		"answers $name: $expected from context $context and prepared $prepared ($body body, $stack)",
+		async ({ name, context, prepared, expected, body, stack }) => {
 			const res = await answerPrepared(
 				(c) => {
 					if (context !== undefined) c.header(name, context);
 				},
 				prepared.map((value): [string, string] => [name, value]),
 				body,
+				stack,
 			);
 
 			expect(res.headers.get(name)).toBe(expected);
 		},
 	);
 
-	it("never copies a prepared Content-Length onto the JSON answer", async () => {
-		const res = await answerPrepared(() => {}, [["Content-Length", "999"]], "text");
-		const text = await res.text();
+	it.each(STACKS)(
+		"never copies a prepared Content-Length onto the JSON answer (%s)",
+		async (stack) => {
+			const res = await answerPrepared(() => {}, [["Content-Length", "999"]], "text", stack);
+			const text = await res.text();
 
-		expect(res.headers.get("content-length")).not.toBe("999");
-		expect(JSON.parse(text)).toEqual({
-			error: "Who are you?",
-			code: "UNAUTHORIZED",
-			requestId: "req-headers",
-		});
-	});
+			expect(res.headers.get("content-length")).not.toBe("999");
+			expect(JSON.parse(text)).toEqual({
+				error: "Who are you?",
+				code: "UNAUTHORIZED",
+				requestId: "req-headers",
+			});
+		},
+	);
 });
 
 // The rule: every body onErrorHandler writes parses with ErrorResponseSchema,
