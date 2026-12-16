@@ -48,7 +48,7 @@ clients.get("/:id", requireAuth(), zValidator("param", IdParamSchema), async (c)
 | Service failure | return `{ ok: false, error: new AppError(…) }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status; never logged |
 | Middleware short-circuit, auth | `throw new AppError("Unauthorized", "UNAUTHORIZED", 401)` / `AppError("Account not approved", "NOT_APPROVED", 403)` | as above |
 | Middleware short-circuit, rate limit | `throw new HTTPException(429, { message })` from `hono/http-exception` | `{ error, code: "RATE_LIMITED", requestId }`, with `Retry-After` |
-| Any `HTTPException` | thrown | `code` from its status: 400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`. Built from a prepared JSON response, its body's own `code` wins and its other fields and headers are kept; `requestId` is always the request's |
+| Any `HTTPException` | thrown | `code` from its status: 400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`. Built from a prepared JSON response, its body's own `code` wins, its other fields are kept (`field` only as a string), and its headers are merged as Hono merges a `ResponseInit` (each `Set-Cookie` added); `requestId` is always the request's |
 | Validation failure | `zValidator`'s own default, until #70 adds a hook that throws | 400 with Zod's `safeParse` result |
 | Anything unexpected | let it propagate | 500 `{ error: "Internal server error", code: "INTERNAL", requestId }`, and one `unhandled_error` log record with secret values redacted. `err.message` never reaches the client |
 
