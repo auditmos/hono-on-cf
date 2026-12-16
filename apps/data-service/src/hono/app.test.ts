@@ -41,6 +41,24 @@ describe("App middleware wiring", () => {
 			expect(res.status).toBe(200);
 		}
 	});
+
+	// Validation fails before the service runs, so no database is needed.
+	it("answers GET /clients?limit=abc with the VALIDATION body, behind CORS", async () => {
+		const res = await App.request(
+			"/clients?limit=abc",
+			{ headers: { "x-request-id": "req-app-limit" } },
+			env,
+		);
+
+		expect(res.status).toBe(400);
+		expect(res.headers.get("x-request-id")).toBe("req-app-limit");
+		expect(await res.json()).toEqual({
+			error: expect.any(String),
+			code: "VALIDATION",
+			field: "limit",
+			requestId: "req-app-limit",
+		});
+	});
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
