@@ -44,9 +44,10 @@ clients.get("/:id", requireAuth(), zValidator("param", IdParamSchema), async (c)
 | Service | return `{ ok: false, error: AppError }` | `{ error, code }` with the `AppError` status |
 | Middleware short-circuit (auth, rate limit) | `throw new HTTPException(status, { message })` from `hono/http-exception` | `{ error, requestId }`, written by `onErrorHandler` |
 | Validation failure | `zValidator`'s own default | 400 with Zod's `safeParse` result |
-| Anything unexpected | let it propagate | `{ error }` with 500, from `onErrorHandler` |
+| Anything unexpected | let it propagate | 500 `{ error: "Internal server error", code: "INTERNAL", requestId }`, from `onErrorHandler`, which logs one `unhandled_error` record with secret values redacted. `err.message` never reaches the client |
 
 - Never `return c.json(...)` an error from middleware: it skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` in `apps/data-service/src/hono/middleware/` except `error-handler.ts`. Headers set with `c.header()` before the throw (e.g. `Retry-After`) are kept
+- An `HTTPException` of 5xx keeps its own body and is logged like an unexpected error; a 4xx is never logged
 - Don't add an `ApiError` class: `HTTPException` and `Result<T>` cover every request
 - A check that runs at Worker startup, outside any request (e.g. `assertCorsConfig`), throws its own typed error class — there is no Hono context, and the `no-raw-throw` Biome plugin bans `throw new Error(...)`
 - `ErrorResponseSchema` in `@repo/data-ops/client` describes both error bodies — change it with them

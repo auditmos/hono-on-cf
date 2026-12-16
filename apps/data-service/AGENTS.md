@@ -17,8 +17,7 @@ src/
     ├── app.ts            # Hono app, middleware chain, routes
     ├── handlers/         # Route handlers (thin, delegate to services)
     ├── services/         # Business logic, calls data-ops queries
-    ├── middleware/       # request-id, cors, auth, rate-limiter, error-handler
-    └── utils/            # error helpers (createErrorResponse, isError)
+    └── middleware/       # request-id, cors, auth, rate-limiter, error-handler
 ```
 
 ## Patterns
