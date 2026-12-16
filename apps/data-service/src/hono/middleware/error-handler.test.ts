@@ -113,4 +113,53 @@ describe("onErrorHandler logging", () => {
 			error: { name: "Error", message: DB_ERROR, stack: expect.stringContaining(DB_ERROR) },
 		});
 	});
+
+	/** The logged `error` of a 500 thrown with `message`, under the given env bindings only. */
+	const loggedErrorUnder = async (
+		message: string,
+		bindings: Record<string, string>,
+	): Promise<{ message: string; stack: string }> => {
+		const app = makeMountedApp(() => {
+			throw new Error(message);
+		});
+		// Only these bindings, so a value in a local .dev.vars can't redact anything here.
+		const res = await app.request("/clients/42", {}, bindings);
+		expect(res.status).toBe(500);
+		return (loggedRecord() as { error: { message: string; stack: string } }).error;
+	};
+
+	it("replaces secret values of 8 or more characters with [redacted] in message and stack", async () => {
+		const password = "pgpass08"; // exactly 8: the bound
+		const authSecret = "better-auth-secret-0123456789";
+
+		const logged = await loggedErrorUnder(`auth ${authSecret} rejected; password ${password}`, {
+			DATABASE_PASSWORD: password,
+			BETTER_AUTH_SECRET: authSecret,
+		});
+
+		expect(logged.message).toBe("auth [redacted] rejected; password [redacted]");
+		expect(logged.stack).toContain("auth [redacted] rejected; password [redacted]");
+		for (const secret of [password, authSecret]) {
+			expect(logged.message).not.toContain(secret);
+			expect(logged.stack).not.toContain(secret);
+		}
+	});
+
+	it("leaves a secret value of 7 characters as it is", async () => {
+		const logged = await loggedErrorUnder("password pgpass7 rejected", {
+			DATABASE_PASSWORD: "pgpass7",
+		});
+
+		expect(logged.message).toBe("password pgpass7 rejected");
+		expect(logged.stack).toContain("password pgpass7 rejected");
+	});
+
+	it("redacts a secret that contains another whole, leaving no tail of it", async () => {
+		const logged = await loggedErrorUnder("token s3cretpass-and-more", {
+			DATABASE_PASSWORD: "s3cretpass",
+			BETTER_AUTH_SECRET: "s3cretpass-and-more",
+		});
+
+		expect(logged.message).toBe("token [redacted]");
+	});
 });

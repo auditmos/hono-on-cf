@@ -40,6 +40,47 @@ interface UnhandledErrorRecord {
 }
 
 /**
+ * The keys of `.example.vars` ("Secrets only"). A driver can echo the credential
+ * it was handed back inside an error message, so their values never reach the log.
+ */
+const SECRET_ENV_KEYS = [
+	"DATABASE_HOST",
+	"DATABASE_USERNAME",
+	"DATABASE_PASSWORD",
+	"BETTER_AUTH_SECRET",
+	"BETTER_AUTH_URL",
+] as const;
+
+/** Shorter values would match too much unrelated text to be worth substituting. */
+const MIN_REDACTABLE_LENGTH = 8;
+
+/** Longest first, so a secret that contains another is replaced whole. */
+function secretValues(env: unknown): string[] {
+	if (typeof env !== "object" || env === null) return [];
+	const record = env as Record<string, unknown>;
+	const found: string[] = [];
+	for (const key of SECRET_ENV_KEYS) {
+		const value = record[key];
+		if (typeof value === "string" && value.length >= MIN_REDACTABLE_LENGTH) found.push(value);
+	}
+	return found.sort((a, b) => b.length - a.length);
+}
+
+function redact(text: string, secrets: string[]): string {
+	let out = text;
+	for (const secret of secrets) out = out.replaceAll(secret, "[redacted]");
+	return out;
+}
+
+function describeError(err: Error, secrets: string[]): UnhandledErrorRecord["error"] {
+	return {
+		name: err.name,
+		message: redact(err.message, secrets),
+		...(err.stack ? { stack: redact(err.stack, secrets) } : {}),
+	};
+}
+
+/**
  * `onError` catches the error, so the Worker never records it: this line is the
  * only trace an incident leaves. It carries the matched route pattern, never the
  * URL, headers or body, so nothing the caller sent is read back out of the log.
@@ -50,7 +91,7 @@ function logUnexpectedFailure(c: Context, err: Error, requestId: string): void {
 		requestId,
 		method: c.req.method,
 		route: routePath(c),
-		error: { name: err.name, message: err.message, stack: err.stack },
+		error: describeError(err, secretValues(c.env)),
 	};
 	// biome-ignore lint/suspicious/noConsole: the one log line for an unexpected failure
 	console.error(JSON.stringify(record));
