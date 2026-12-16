@@ -59,13 +59,18 @@ describe("getDb", () => {
 		vi.resetModules();
 	});
 
-	it("throws a DatabaseNotInitializedError before initDatabase() runs", async () => {
+	it("throws an InvariantError naming initDatabase() before initDatabase() runs", async () => {
 		const setup = await import("./setup");
+		// Imported after resetModules, so it is the class setup.ts was loaded with.
+		const { InvariantError } = await import("../errors");
 
+		expect(() => setup.getDb()).toThrow(InvariantError);
 		expect(() => setup.getDb()).toThrow(
-			expect.objectContaining({ name: "DatabaseNotInitializedError" }),
+			expect.objectContaining({
+				name: "InvariantError",
+				message: "Database not initialized: call initDatabase() first",
+			}),
 		);
-		expect(() => setup.getDb()).toThrow(setup.DatabaseNotInitializedError);
 	});
 
 	it("returns the instance once initDatabase() has run", async () => {

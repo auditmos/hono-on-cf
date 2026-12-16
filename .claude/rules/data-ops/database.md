@@ -7,7 +7,7 @@ paths:
 
 ## Connection
 
-- `initDatabase({ host, username, password })` once, in the data-service Worker constructor; `getDb()` everywhere else. `getDb()` before init throws `DatabaseNotInitializedError`
+- `initDatabase({ host, username, password })` once, in the data-service Worker constructor; `getDb()` everywhere else. `getDb()` before init throws `InvariantError("Database not initialized: call initDatabase() first")` from `src/errors.ts`
 - Driver is `drizzle-orm/neon-http`: one HTTP request per query, no pool to configure
 - **`db.transaction()` throws on neon-http.** For several writes that must commit together use `db.batch([...])`
 - `DATABASE_HOST` carries host, database name and SSL params (`ep-xxx.region.aws.neon.tech/neondb?sslmode=require`); credentials are separate, URL-encoded by `initDatabase`
