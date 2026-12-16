@@ -1,6 +1,6 @@
 import { zValidator } from "@hono/zod-validator";
 import { AppError } from "@repo/data-ops/errors";
-import type { ValidationTargets } from "hono";
+import type { Env as HonoEnv, ValidationTargets } from "hono";
 import type { z } from "zod";
 
 /** What `zValidator` hands its hook, as far as the hook reads it. */
@@ -32,6 +32,11 @@ function throwFirstIssue(result: ParseResult): void {
 export function validate<Target extends keyof ValidationTargets, Schema extends z.ZodType>(
 	target: Target,
 	schema: Schema,
-) {
+): Validator<Target, Schema> {
 	return zValidator(target, schema, throwFirstIssue);
 }
+
+/** `zValidator`'s own middleware type for this target and schema (its hook answers nothing). */
+type Validator<Target extends keyof ValidationTargets, Schema extends z.ZodType> = ReturnType<
+	typeof zValidator<Schema, Target, HonoEnv, string>
+>;
