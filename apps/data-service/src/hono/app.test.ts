@@ -42,3 +42,92 @@ describe("App middleware wiring", () => {
 		}
 	});
 });
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CF_RAY = "8f1e2d3c4b5a6978-WAW";
+
+describe("App request id", () => {
+	let consoleError: ReturnType<typeof vi.spyOn>;
+	beforeEach(() => {
+		consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+	});
+	afterEach(() => {
+		consoleError.mockRestore();
+	});
+
+	// Auth is never initialized here, so `requireAuth()` on GET /clients/:id
+	// throws and every request ends in onErrorHandler's 500: one response carries
+	// the id in its header and its body, and one log record carries it too.
+	const idsOfFailedRequest = async (headers: Record<string, string>) => {
+		const res = await App.request("/clients/42", { headers }, env);
+		expect(res.status).toBe(500);
+		const body = (await res.json()) as { requestId: unknown };
+		expect(consoleError).toHaveBeenCalledTimes(1);
+		const record = JSON.parse(String(consoleError.mock.calls[0]?.[0])) as { requestId: unknown };
+		return {
+			header: res.headers.get("x-request-id"),
+			body: body.requestId,
+			logged: record.requestId,
+		};
+	};
+
+	// The rule: a caller's X-Request-Id is kept when it is at most 255 characters
+	// of [A-Za-z0-9_=-]; otherwise cf-ray; otherwise a fresh UUID.
+	const CALLER_IDS: { name: string; sent: string | undefined; kept: boolean }[] = [
+		{ name: "abc-123_x=", sent: "abc-123_x=", kept: true },
+		{ name: "ABC-123_X=", sent: "ABC-123_X=", kept: true },
+		{ name: "255 × a", sent: "a".repeat(255), kept: true },
+		{ name: "256 × a", sent: "a".repeat(256), kept: false },
+		{ name: "a b", sent: "a b", kept: false },
+		{ name: "<script>", sent: "<script>", kept: false },
+		{ name: "a.b", sent: "a.b", kept: false },
+		{ name: "an empty id", sent: "", kept: false },
+		{ name: "no id", sent: undefined, kept: false },
+	];
+	const RAYS: { ray: string; cfRay: string | undefined }[] = [
+		{ ray: "with cf-ray", cfRay: CF_RAY },
+		{ ray: "without cf-ray", cfRay: undefined },
+	];
+	const CASES = CALLER_IDS.flatMap((id) => RAYS.map((ray) => ({ ...id, ...ray })));
+
+	it.each(CASES)(
+		"$name, $ray: header, body and log carry the same id",
+		async ({ sent, kept, cfRay }) => {
+			const headers: Record<string, string> = {};
+			if (sent !== undefined) headers["x-request-id"] = sent;
+			if (cfRay !== undefined) headers["cf-ray"] = cfRay;
+
+			const expected = kept ? sent : (cfRay ?? expect.stringMatching(UUID));
+
+			expect(await idsOfFailedRequest(headers)).toEqual({
+				header: expected,
+				body: expected,
+				logged: expected,
+			});
+		},
+	);
+
+	it("gives one unexpected failure the same id in its header, its body and its log record", async () => {
+		const { header, body, logged } = await idsOfFailedRequest({});
+
+		expect(header).toMatch(UUID);
+		expect(body).toBe(header);
+		expect(logged).toBe(header);
+	});
+
+	it("applies the same rule to a successful response", async () => {
+		const kept = await App.request(
+			"/health/live",
+			{ headers: { "x-request-id": "abc-123_x=" } },
+			env,
+		);
+		const replaced = await App.request(
+			"/health/live",
+			{ headers: { "x-request-id": "<script>" } },
+			env,
+		);
+
+		expect(kept.headers.get("x-request-id")).toBe("abc-123_x=");
+		expect(replaced.headers.get("x-request-id")).toMatch(UUID);
+	});
+});
