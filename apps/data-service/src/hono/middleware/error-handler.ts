@@ -1,4 +1,9 @@
-import { AppError, type ErrorCode, type ErrorResponse } from "@repo/data-ops/errors";
+import {
+	AppError,
+	type ErrorCode,
+	type ErrorResponse,
+	ErrorResponseSchema,
+} from "@repo/data-ops/errors";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
@@ -84,12 +89,14 @@ function httpExceptionError(err: HTTPException, prepared: PreparedBody, status: 
 /** Headers this answer sets itself: the body is JSON, and the request id is the request's own. */
 const ANSWER_OWN_HEADERS = new Set(["content-type", "content-length", "x-request-id"]);
 
-/** A prepared response's headers (e.g. `Retry-After`) reach the caller too. */
-function keepPreparedHeaders(c: Context, err: HTTPException): void {
-	if (!err.res) return;
+/** A prepared response's headers (e.g. `Retry-After`, each `Set-Cookie`), but not those this answer sets itself. */
+function preparedHeaders(err: HTTPException): Headers | undefined {
+	if (!err.res) return undefined;
+	const kept = new Headers();
 	for (const [name, value] of err.res.headers) {
-		if (!ANSWER_OWN_HEADERS.has(name.toLowerCase())) c.header(name, value);
+		if (!ANSWER_OWN_HEADERS.has(name.toLowerCase())) kept.append(name, value);
 	}
+	return kept;
 }
 
 interface UnhandledErrorRecord {
@@ -187,14 +194,18 @@ export async function onErrorHandler(err: Error, c: Context) {
 		// A 4xx is an answer the API chose to give; only a 5xx is a failure.
 		if (status >= 500) logUnexpectedFailure(c, err, requestId);
 		const prepared = await preparedBody(err);
-		keepPreparedHeaders(c, err);
+		const { field: sentField, ...sent } = prepared.json ?? {};
+		// The contract's own `field` decides, so every body written here parses with it.
+		const field = ErrorResponseSchema.shape.field.safeParse(sentField);
 		const body: ErrorResponse & Record<string, unknown> = {
-			...prepared.json,
+			...sent,
 			error: httpExceptionError(err, prepared, status),
 			code: nonEmptyString(prepared.json?.code) ?? codeForStatus(status),
+			...(field.success && field.data !== undefined ? { field: field.data } : {}),
 			requestId,
 		};
-		return c.json(body, status);
+		// Hono merges a ResponseInit's headers into the context's: `Set-Cookie` adds up, any other name replaces.
+		return c.json(body, { status, headers: preparedHeaders(err) });
 	}
 
 	// Never `err.message`: a Drizzle error's message is the SQL and its parameters.

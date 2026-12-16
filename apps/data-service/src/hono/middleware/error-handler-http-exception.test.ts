@@ -1,4 +1,5 @@
-import { Hono } from "hono";
+import { ErrorResponseSchema } from "@repo/data-ops/errors";
+import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { onErrorHandler } from "./error-handler";
@@ -6,12 +7,13 @@ import { onErrorHandler } from "./error-handler";
 // How onErrorHandler renders an HTTPException. Logging and the generic 500 are
 // in error-handler.test.ts.
 
-const makeApp = (throwSomething: () => never) => {
+/** `throwSomething` gets the context, so a test can set headers on it before the throw. */
+const makeApp = (throwSomething: (c: Context) => never) => {
 	const app = new Hono<{ Bindings: Env }>();
 	app.use("*", requestId());
 	app.onError(onErrorHandler);
-	app.get("/boom", () => {
-		throwSomething();
+	app.get("/boom", (c) => {
+		throwSomething(c);
 	});
 	return app;
 };
@@ -193,4 +195,155 @@ describe("onErrorHandler with an HTTPException", () => {
 
 		expect(((await answered.json()) as { code: unknown }).code).toBe(code);
 	});
+});
+
+/** A 401 thrown after `setUp` ran on the context, built from a response with `headers` (and a JSON or text body). */
+const answerPrepared = (
+	setUp: (c: Context) => void,
+	headers: [string, string][],
+	body: "json" | "text",
+) =>
+	makeApp((c) => {
+		setUp(c);
+		const prepared = new Headers();
+		for (const [name, value] of headers) prepared.append(name, value);
+		const res =
+			body === "json"
+				? Response.json({ error: "Who are you?" }, { status: 401, headers: prepared })
+				: new Response("Who are you?", { status: 401, headers: prepared });
+		throw new HTTPException(401, { res });
+	}).request("/boom", { headers: { "x-request-id": "req-headers" } });
+
+// The rule, as Hono's own `Context#newResponse` merges the headers of a
+// ResponseInit: every prepared header reaches the caller except the three the
+// answer sets itself; `Set-Cookie` values add up, every other name replaces
+// the value set on the context before the throw.
+describe("onErrorHandler with a prepared response's headers", () => {
+	const CONTEXT_COOKIES = [[], ["ctx=0"], ["ctx=0", "ctx2=1"]];
+	const PREPARED_COOKIES = [[], ["a=1"], ["a=1", "b=2"], ["a=1", "b=2", "c=3"]];
+	const BODIES = ["json", "text"] as const;
+	const COOKIE_CASES = CONTEXT_COOKIES.flatMap((context) =>
+		PREPARED_COOKIES.flatMap((prepared) => BODIES.map((body) => ({ context, prepared, body }))),
+	);
+
+	it.each(COOKIE_CASES)(
+		"answers Set-Cookie $context then $prepared (context, then a prepared $body response)",
+		async ({ context, prepared, body }) => {
+			const res = await answerPrepared(
+				(c) => {
+					for (const cookie of context) c.header("Set-Cookie", cookie, { append: true });
+				},
+				prepared.map((cookie): [string, string] => ["Set-Cookie", cookie]),
+				body,
+			);
+
+			expect(res.status).toBe(401);
+			expect(res.headers.getSetCookie()).toEqual([...context, ...prepared]);
+		},
+	);
+
+	const HEADER_CASES: {
+		name: string;
+		context?: string;
+		prepared: string[];
+		expected: string;
+	}[] = [
+		{ name: "X-Custom", prepared: ["p"], expected: "p" },
+		{ name: "X-Custom", context: "ctx", prepared: [], expected: "ctx" },
+		{ name: "X-Custom", context: "ctx", prepared: ["p"], expected: "p" },
+		{ name: "WWW-Authenticate", prepared: ["Bearer", "Basic"], expected: "Bearer, Basic" },
+		{ name: "Retry-After", context: "30", prepared: ["60"], expected: "60" },
+		{ name: "Content-Type", prepared: ["text/plain"], expected: "application/json" },
+		{ name: "X-Request-Id", prepared: ["forged"], expected: "req-headers" },
+		{ name: "X-Request-Id", context: "forged", prepared: ["forged"], expected: "req-headers" },
+	];
+
+	it.each(HEADER_CASES.flatMap((row) => BODIES.map((body) => ({ ...row, body }))))(
+		"answers $name: $expected from context $context and prepared $prepared ($body body)",
+		async ({ name, context, prepared, expected, body }) => {
+			const res = await answerPrepared(
+				(c) => {
+					if (context !== undefined) c.header(name, context);
+				},
+				prepared.map((value): [string, string] => [name, value]),
+				body,
+			);
+
+			expect(res.headers.get(name)).toBe(expected);
+		},
+	);
+
+	it("never copies a prepared Content-Length onto the JSON answer", async () => {
+		const res = await answerPrepared(() => {}, [["Content-Length", "999"]], "text");
+		const text = await res.text();
+
+		expect(res.headers.get("content-length")).not.toBe("999");
+		expect(JSON.parse(text)).toEqual({
+			error: "Who are you?",
+			code: "UNAUTHORIZED",
+			requestId: "req-headers",
+		});
+	});
+});
+
+// The rule: every body onErrorHandler writes parses with ErrorResponseSchema,
+// so a prepared `field` is kept exactly when that schema's `field` accepts it.
+describe("onErrorHandler with a prepared body's field", () => {
+	const FIELDS: { form: string; value?: unknown; kept: boolean }[] = [
+		{ form: "absent", kept: false },
+		{ form: '"email"', value: "email", kept: true },
+		{ form: '"address.zip"', value: "address.zip", kept: true },
+		{ form: '""', value: "", kept: true },
+		{ form: "7", value: 7, kept: false },
+		{ form: "0", value: 0, kept: false },
+		{ form: "null", value: null, kept: false },
+		{ form: "true", value: true, kept: false },
+		{ form: "false", value: false, kept: false },
+		{ form: '{ "a": 1 }', value: { a: 1 }, kept: false },
+		{ form: '["a"]', value: ["a"], kept: false },
+	];
+
+	// Where `field` can stand: beside nothing, beside `error`, beside `error` and
+	// `code`, under an exception that has its own message, and in a 5xx.
+	const PLACES: {
+		place: string;
+		status: 401 | 503;
+		message?: string;
+		body: Record<string, unknown>;
+	}[] = [
+		{ place: "alone", status: 401, body: {} },
+		{ place: "beside error", status: 401, body: { error: "Bad field" } },
+		{ place: "beside error and code", status: 401, body: { error: "Bad field", code: "OWN" } },
+		{ place: "under a message", status: 401, message: "From message", body: {} },
+		{ place: "in a 503", status: 503, body: { error: "Bad field" } },
+	];
+
+	const CASES = FIELDS.flatMap((field) => PLACES.map((place) => ({ ...field, ...place })));
+
+	let consoleError: ReturnType<typeof vi.spyOn>;
+	beforeEach(() => {
+		consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+	});
+	afterEach(() => {
+		consoleError.mockRestore();
+	});
+
+	it.each(CASES)(
+		"keeps field $form only if a string ($place)",
+		async ({ value, kept, status, message, body }) => {
+			const prepared = value === undefined && !kept ? body : { ...body, field: value };
+			const res = await makeApp(() => {
+				throw new HTTPException(status, {
+					message,
+					res: Response.json(prepared, { status }),
+				});
+			}).request("/boom", { headers: { "x-request-id": "req-field" } });
+
+			const answered = (await res.json()) as Record<string, unknown>;
+			expect(ErrorResponseSchema.safeParse(answered).success).toBe(true);
+			expect(answered.requestId).toBe("req-field");
+			if (kept) expect(answered).toHaveProperty("field", value);
+			else expect(answered).not.toHaveProperty("field");
+		},
+	);
 });
