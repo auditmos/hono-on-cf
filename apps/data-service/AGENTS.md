@@ -17,7 +17,8 @@ src/
     ├── app.ts            # Hono app, middleware chain, routes
     ├── handlers/         # Route handlers (thin, delegate to services)
     ├── services/         # Business logic, calls data-ops queries
-    └── middleware/       # request-id, cors, auth, rate-limiter, error-handler
+    └── middleware/       # cors, auth, rate-limiter, error-handler; the request id is
+                          # Hono's built-in requestId (hono/request-id), wired in app.ts
 ```
 
 ## Patterns
@@ -25,7 +26,7 @@ src/
 See the `hono.md` rule for the handler/service split, `Result`/`AppError` and every error response shape.
 
 **Middleware order** (in app.ts):
-1. `requestId()` - generates/passes correlation ID
+1. `requestId()` - Hono's built-in from `hono/request-id`: keeps the caller's `X-Request-Id` when it is ≤ 255 characters of `[A-Za-z0-9_=-]`, else `cf-ray`, else a UUID
 2. `onError` - global error handler
 3. `cors` - CORS headers
 4. `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*`
