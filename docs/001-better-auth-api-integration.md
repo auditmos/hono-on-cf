@@ -203,6 +203,8 @@ The rate limiter runs before the auth handler. Exceeded requests return `429 Too
 
 `requireAuth()` checks session validity **and** account approval in one middleware:
 
+> **Note (#69):** the two `HTTPException`s below became `AppError`s from `@repo/data-ops/errors`: `throw new AppError("Unauthorized", "UNAUTHORIZED", 401)` and `throw new AppError("Account not approved", "NOT_APPROVED", 403)`. The sample below is kept as written.
+
 ```ts
 // apps/data-service/src/hono/middleware/require-auth.ts
 export const requireAuth = (): MiddlewareHandler => {
@@ -228,7 +230,7 @@ export const requireAuth = (): MiddlewareHandler => {
 
 - 401 = no valid session (missing/expired/invalid token)
 - 403 = valid session but `approved === false` (unapproved account)
-- Both are thrown, so the global `onErrorHandler` writes the body: `{ error, requestId }`. (Changed 2026-12-16: these previously returned `{ error }` directly, without `requestId`.)
+- Both are thrown, so the global `onErrorHandler` writes the body: `{ error, code, requestId }`, with `code` `UNAUTHORIZED` (401) or `NOT_APPROVED` (403). (Changed 2026-12-16: these first returned `{ error }` directly, without `requestId`; #69 added `code`.)
 
 After `requireAuth()` runs, `c.get("session")` provides typed `{ session, user }` data.
 
