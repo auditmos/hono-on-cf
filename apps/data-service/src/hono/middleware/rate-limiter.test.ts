@@ -45,7 +45,12 @@ describe("rateLimiter", () => {
 		);
 
 		expect(res.status).toBe(429);
-		expect(await res.json()).toEqual({ error: "Too many requests", requestId: "req-429" });
+		expect(res.headers.get("Retry-After")).toBe("60");
+		expect(await res.json()).toEqual({
+			error: "Too many requests",
+			code: "RATE_LIMITED",
+			requestId: "req-429",
+		});
 	});
 
 	it("gives every unidentifiable caller its own bucket in dev", async () => {
@@ -129,7 +134,11 @@ describe("rateLimiter", () => {
 
 			expect(res.status).toBe(429);
 			expect(res.headers.get("Retry-After")).toBe("60");
-			expect(await res.json()).toEqual({ error: "Too many requests", requestId: "req-429-quiet" });
+			expect(await res.json()).toEqual({
+				error: "Too many requests",
+				code: "RATE_LIMITED",
+				requestId: "req-429-quiet",
+			});
 			expect(consoleError).not.toHaveBeenCalled();
 		} finally {
 			consoleError.mockRestore();

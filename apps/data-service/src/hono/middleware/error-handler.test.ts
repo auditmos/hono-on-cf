@@ -16,35 +16,186 @@ const makeApp = (throwSomething: () => never) => {
 	return app;
 };
 
+describe("onErrorHandler with an HTTPException", () => {
+	// A 5xx is logged; the logging describe below asserts that record.
+	let consoleError: ReturnType<typeof vi.spyOn>;
+	beforeEach(() => {
+		consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+	});
+	afterEach(() => {
+		consoleError.mockRestore();
+	});
+
+	/** Answers `/boom` by throwing `new HTTPException(status, options)`. */
+	const answer = (
+		status: ConstructorParameters<typeof HTTPException>[0],
+		options: ConstructorParameters<typeof HTTPException>[1],
+	) =>
+		makeApp(() => {
+			throw new HTTPException(status, options);
+		}).request("/boom", { headers: { "x-request-id": "req-http" } });
+
+	it.each([
+		{ status: 400, code: "VALIDATION" },
+		{ status: 401, code: "UNAUTHORIZED" },
+		{ status: 403, code: "FORBIDDEN" },
+		{ status: 404, code: "NOT_FOUND" },
+		{ status: 409, code: "CONFLICT" },
+		{ status: 429, code: "RATE_LIMITED" },
+		{ status: 405, code: "BAD_REQUEST" },
+		{ status: 418, code: "BAD_REQUEST" },
+		{ status: 503, code: "INTERNAL" },
+	] as const)("answers status $status with the code $code", async ({ status, code }) => {
+		const res = await answer(status, { message: `Thrown with ${status}` });
+
+		expect(res.status).toBe(status);
+		expect(res.headers.get("x-request-id")).toBe("req-http");
+		expect(await res.json()).toEqual({
+			error: `Thrown with ${status}`,
+			code,
+			requestId: "req-http",
+		});
+	});
+
+	it("keeps a prepared JSON body's own code, its other fields and its headers, never its requestId", async () => {
+		const res = await answer(429, {
+			res: Response.json(
+				{ error: "Slow down", code: "SLOW_DOWN", retryAfter: 60, requestId: "forged" },
+				{ status: 429, headers: { "Retry-After": "60" } },
+			),
+		});
+
+		expect(res.status).toBe(429);
+		expect(res.headers.get("Retry-After")).toBe("60");
+		expect(await res.json()).toEqual({
+			error: "Slow down",
+			code: "SLOW_DOWN",
+			retryAfter: 60,
+			requestId: "req-http",
+		});
+	});
+
+	it("keeps a prepared response's own headers but not its X-Request-Id or Content-Type", async () => {
+		const res = await answer(409, {
+			res: new Response("Taken", {
+				status: 409,
+				headers: { "X-Request-Id": "forged", "Content-Type": "text/plain", "X-Custom": "kept" },
+			}),
+		});
+
+		expect(res.headers.get("x-request-id")).toBe("req-http");
+		expect(res.headers.get("content-type")).toMatch(/^application\/json/);
+		expect(res.headers.get("x-custom")).toBe("kept");
+		expect(await res.json()).toEqual({ error: "Taken", code: "CONFLICT", requestId: "req-http" });
+	});
+
+	// The `error` of an HTTPException: its message; when that is empty, the
+	// prepared JSON body's `error`; else the prepared text body; else the status text.
+	// Prepared responses are built when the row runs, not when the table is.
+	it.each<{
+		source: string;
+		status: 404 | 409 | 418;
+		message?: string;
+		res?: () => Response;
+		error: string;
+	}>([
+		{
+			source: "the message, over a prepared JSON error",
+			status: 409,
+			message: "From message",
+			res: () => Response.json({ error: "From JSON" }),
+			error: "From message",
+		},
+		{
+			source: "the message, over a prepared text body",
+			status: 409,
+			message: "From message",
+			res: () => new Response("From text"),
+			error: "From message",
+		},
+		{
+			source: "an empty message: the prepared JSON body's error",
+			status: 409,
+			res: () => Response.json({ error: "From JSON" }),
+			error: "From JSON",
+		},
+		{
+			source: "an empty message and a JSON body without error: the status text",
+			status: 409,
+			res: () => Response.json({ detail: "x" }),
+			error: "Conflict",
+		},
+		{
+			source: "an empty message and a JSON body with an empty error: the status text",
+			status: 409,
+			res: () => Response.json({ error: "" }),
+			error: "Conflict",
+		},
+		{
+			source: "an empty message and a JSON error that is not a string: the status text",
+			status: 409,
+			res: () => Response.json({ error: 42 }),
+			error: "Conflict",
+		},
+		{
+			source: "an empty message: the prepared text body",
+			status: 418,
+			res: () => new Response("I'm a teapot", { status: 418 }),
+			error: "I'm a teapot",
+		},
+		{
+			source: "an empty message and an empty prepared body: the status text",
+			status: 409,
+			res: () => new Response(""),
+			error: "Conflict",
+		},
+		{
+			source: "an empty message and no prepared response: the status text",
+			status: 404,
+			error: "Not Found",
+		},
+		{
+			source: "an empty message and a status with no text of its own: Error",
+			status: 418,
+			error: "Error",
+		},
+	])("takes error from $source", async ({ status, message, res, error }) => {
+		const answered = await answer(status, { message, res: res?.() });
+
+		expect(answered.status).toBe(status);
+		expect(((await answered.json()) as { error: unknown }).error).toBe(error);
+	});
+
+	it.each([
+		{
+			body: "a prepared body's own code",
+			res: () => Response.json({ code: "SLOW_DOWN" }),
+			code: "SLOW_DOWN",
+		},
+		{
+			body: "a prepared body without code",
+			res: () => Response.json({ error: "x" }),
+			code: "RATE_LIMITED",
+		},
+		{
+			body: "a prepared body with an empty code",
+			res: () => Response.json({ code: "" }),
+			code: "RATE_LIMITED",
+		},
+		{
+			body: "a prepared code that is not a string",
+			res: () => Response.json({ code: 7 }),
+			code: "RATE_LIMITED",
+		},
+		{ body: "a prepared text body", res: () => new Response("SLOW_DOWN"), code: "RATE_LIMITED" },
+	])("takes code from the status table unless $body says otherwise", async ({ res, code }) => {
+		const answered = await answer(429, { message: "Slow down", res: res() });
+
+		expect(((await answered.json()) as { code: unknown }).code).toBe(code);
+	});
+});
+
 describe("onErrorHandler", () => {
-	it("uses HTTPException status and message", async () => {
-		const app = makeApp(() => {
-			throw new HTTPException(403, { message: "forbidden" });
-		});
-
-		const res = await app.request("/boom");
-
-		expect(res.status).toBe(403);
-		const body = (await res.json()) as { error: string; requestId: string };
-		expect(body.error).toBe("forbidden");
-		expect(typeof body.requestId).toBe("string");
-		expect(res.headers.get("x-request-id")).toBe(body.requestId);
-	});
-
-	it("falls back to HTTPException response body when message is empty", async () => {
-		const app = makeApp(() => {
-			throw new HTTPException(418, {
-				res: new Response("I'm a teapot", { status: 418 }),
-			});
-		});
-
-		const res = await app.request("/boom");
-
-		expect(res.status).toBe(418);
-		const body = (await res.json()) as { error: string };
-		expect(body.error).toBe("I'm a teapot");
-	});
-
 	it("answers a generic Error with the generic 500 body, never its message", async () => {
 		// Drizzle's message for a failed query is the SQL plus the row's values.
 		const app = makeApp(() => {
@@ -260,7 +411,11 @@ describe("onErrorHandler logging", () => {
 		const res = await app.request("/clients/42", { headers: { "x-request-id": "req-503" } });
 
 		expect(res.status).toBe(503);
-		expect(await res.json()).toEqual({ error: "Upstream down", requestId: "req-503" });
+		expect(await res.json()).toEqual({
+			error: "Upstream down",
+			code: "INTERNAL",
+			requestId: "req-503",
+		});
 		expect(loggedRecord()).toEqual({
 			message: "unhandled_error",
 			requestId: "req-503",
@@ -286,11 +441,12 @@ describe("onErrorHandler logging", () => {
 	});
 
 	it.each([
-		{ status: 401, message: "Unauthorized" },
-		{ status: 451, message: "Unavailable For Legal Reasons" }, // the highest 4xx Hono types
+		{ status: 401, message: "Unauthorized", code: "UNAUTHORIZED" },
+		// the highest 4xx Hono types
+		{ status: 451, message: "Unavailable For Legal Reasons", code: "BAD_REQUEST" },
 	] as const)(
 		"never logs an HTTPException of $status and keeps its body",
-		async ({ status, message }) => {
+		async ({ status, message, code }) => {
 			const app = makeMountedApp(() => {
 				throw new HTTPException(status, { message });
 			});
@@ -298,7 +454,7 @@ describe("onErrorHandler logging", () => {
 			const res = await app.request("/clients/42", { headers: { "x-request-id": "req-4xx" } });
 
 			expect(res.status).toBe(status);
-			expect(await res.json()).toEqual({ error: message, requestId: "req-4xx" });
+			expect(await res.json()).toEqual({ error: message, code, requestId: "req-4xx" });
 			expect(consoleError).not.toHaveBeenCalled();
 		},
 	);

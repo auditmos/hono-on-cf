@@ -1,4 +1,4 @@
-import { AppError, type ErrorResponse } from "@repo/data-ops/errors";
+import { AppError, type ErrorCode, type ErrorResponse } from "@repo/data-ops/errors";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
@@ -22,13 +22,73 @@ function getHttpStatusMessage(status: number): string {
 	return messages[status] || "Error";
 }
 
-async function getHttpExceptionMessage(e: HTTPException): Promise<string> {
-	if (e.message) return e.message;
+/** An `HTTPException`'s code when its prepared body names none (contract point 2). */
+const CODE_BY_STATUS: Partial<Record<number, ErrorCode>> = {
+	400: "VALIDATION",
+	401: "UNAUTHORIZED",
+	403: "FORBIDDEN",
+	404: "NOT_FOUND",
+	409: "CONFLICT",
+	429: "RATE_LIMITED",
+};
+
+/** Any other 4xx is `BAD_REQUEST`; a 5xx is `INTERNAL`. */
+function codeForStatus(status: ContentfulStatusCode): ErrorCode {
+	if (status >= 500) return "INTERNAL";
+	return CODE_BY_STATUS[status] ?? "BAD_REQUEST";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+	return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | undefined {
 	try {
-		const res = e.getResponse();
-		return (await res.text()) || getHttpStatusMessage(e.status);
+		const parsed: unknown = JSON.parse(text);
+		return isRecord(parsed) ? parsed : undefined;
 	} catch {
-		return getHttpStatusMessage(e.status);
+		return undefined;
+	}
+}
+
+/** The body of the response an `HTTPException` was built from (`{ res }`): its JSON object, else its text. */
+interface PreparedBody {
+	json?: Record<string, unknown>;
+	text: string;
+}
+
+async function preparedBody(err: HTTPException): Promise<PreparedBody> {
+	if (!err.res) return { text: "" };
+	try {
+		const text = await err.res.text();
+		return { json: parseJsonObject(text), text };
+	} catch {
+		return { text: "" };
+	}
+}
+
+/**
+ * Its message; when that is empty, the prepared JSON body's `error`; else the
+ * prepared text body; else the status text.
+ */
+function httpExceptionError(err: HTTPException, prepared: PreparedBody, status: number): string {
+	if (err.message) return err.message;
+	if (prepared.json) return nonEmptyString(prepared.json.error) ?? getHttpStatusMessage(status);
+	return prepared.text || getHttpStatusMessage(status);
+}
+
+/** Headers this answer sets itself: the body is JSON, and the request id is the request's own. */
+const ANSWER_OWN_HEADERS = new Set(["content-type", "content-length", "x-request-id"]);
+
+/** A prepared response's headers (e.g. `Retry-After`) reach the caller too. */
+function keepPreparedHeaders(c: Context, err: HTTPException): void {
+	if (!err.res) return;
+	for (const [name, value] of err.res.headers) {
+		if (!ANSWER_OWN_HEADERS.has(name.toLowerCase())) c.header(name, value);
 	}
 }
 
@@ -123,10 +183,18 @@ export async function onErrorHandler(err: Error, c: Context) {
 	}
 
 	if (err instanceof HTTPException) {
+		const status = toContentfulStatusCode(err.status);
 		// A 4xx is an answer the API chose to give; only a 5xx is a failure.
-		if (err.status >= 500) logUnexpectedFailure(c, err, requestId);
-		const msg = await getHttpExceptionMessage(err);
-		return c.json({ error: msg, requestId }, toContentfulStatusCode(err.status));
+		if (status >= 500) logUnexpectedFailure(c, err, requestId);
+		const prepared = await preparedBody(err);
+		keepPreparedHeaders(c, err);
+		const body: ErrorResponse & Record<string, unknown> = {
+			...prepared.json,
+			error: httpExceptionError(err, prepared, status),
+			code: nonEmptyString(prepared.json?.code) ?? codeForStatus(status),
+			requestId,
+		};
+		return c.json(body, status);
 	}
 
 	// Never `err.message`: a Drizzle error's message is the SQL and its parameters.
