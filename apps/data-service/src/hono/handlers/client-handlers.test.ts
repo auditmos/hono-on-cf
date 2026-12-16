@@ -362,6 +362,16 @@ describe("client handlers: request validation", () => {
 		expect(mockCreateClient).not.toHaveBeenCalled();
 	});
 
+	it("POST / without a session answers 401 before validating an invalid body", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(null);
+
+		const res = await app.request("/clients", postClient("req-order", "{not json"));
+
+		expect(res.status).toBe(401);
+		expect(await res.json()).toMatchObject({ code: "UNAUTHORIZED", requestId: "req-order" });
+	});
+
 	it("POST / answers only the first failing issue", async () => {
 		const app = await makeApp();
 		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);

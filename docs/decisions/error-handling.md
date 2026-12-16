@@ -24,7 +24,7 @@ hono-on-cf follows the error contract shared by the four Cloudflare templates (t
 | Points | State | Where |
 |---|---|---|
 | 1–4 for every thrown error | built (#69) | `packages/data-ops/src/errors.ts`, `apps/data-service/src/hono/middleware/error-handler.ts` |
-| 5 | open: a `zValidator` failure still answers the validator's default 400 body | #70 |
+| 5 | built (#70): `validate(target, schema)` | `apps/data-service/src/hono/validation.ts` |
 | 6 | built (#67) | `apps/data-service/src/hono/middleware/error-handler.ts` |
 | 7 | built (#68): Hono's built-in `requestId()` | `apps/data-service/src/hono/app.ts` |
 | 3 (`InvariantError` at the wiring sites) | the class exists; the per-site wiring classes remain | #71 |
@@ -41,7 +41,7 @@ hono-on-cf follows the error contract shared by the four Cloudflare templates (t
 - **The errors module is `@repo/data-ops/errors`** (`packages/data-ops/src/errors.ts`), the same place as in saas-on-cf. It holds `ErrorCode` (the eight core codes plus the domain code `NOT_APPROVED`, 403, an account awaiting approval), `AppError`, `InvariantError`, `Result<T>`, `unwrap`, `isUniqueViolation`, and `ErrorResponseSchema` / `ErrorResponse`.
 - **data-service** renders every thrown error in `onErrorHandler`: an `AppError` as `{ error, code, field?, requestId }` under its status, never logged; an `HTTPException` with the code its status maps to, unless its prepared JSON body has a `code`, keeping that body's other fields and the prepared response's headers; anything else as the generic 500.
 - `requireAuth` throws `AppError("Unauthorized", "UNAUTHORIZED", 401)` and `AppError("Account not approved", "NOT_APPROVED", 403)`. The rate limiter throws `HTTPException(429)`, which the status table makes `RATE_LIMITED`, and keeps `Retry-After`.
-- **Validation:** `zValidator` stays, with a hook that throws (#70). It keeps `c.req.valid()` typing in an API other machines call.
+- **Validation:** `zValidator` stays, for its `c.req.valid()` typing in an API other machines call. Every handler calls `validate(target, schema)` (`apps/data-service/src/hono/validation.ts`, named as in tstack-on-cf), which passes `zValidator` a hook that throws `AppError(<first issue's message>, "VALIDATION", 400, <its path joined by ".">)`; `field` is omitted when the path is empty (an object-level refine), and each segment is joined with `String(segment)`, so an array index is `0`. A JSON body that doesn't parse never reaches the hook: Hono throws `HTTPException(400, "Malformed JSON in request body")`, which the status table answers as `VALIDATION`, without `field` (#70).
 - **No `ApiError` / `toApiError`**: no frontend calls this API.
 
 ## Known deviations
@@ -64,6 +64,7 @@ Also outside the contract: `GET /health/ready`'s 503 readiness body, and the suc
 - A prepared body's `field` is kept only when `ErrorResponseSchema`'s own `field` accepts it (a string, `""` included), so every body `onErrorHandler` writes parses with that schema. Its other extra fields pass through as they are.
 - An `AppError` is never logged, whatever its status: it is a failure the code chose to answer with.
 - The 409 for a taken email is proven with `@repo/data-ops/client` mocked, not the service, so the test proves the service maps `23505`.
+- `zod` is a direct dependency of data-service (#70): `validation.ts` types its schema parameter with it, its tests build schemas with it, and `@hono/zod-validator` peers on it.
 - Commits are plain `feat` / `refactor`, with no `BREAKING CHANGE:` footer, as tstack-on-cf shipped the same change (2.1.0).
 
 ## Alternatives considered

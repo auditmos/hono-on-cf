@@ -13,13 +13,13 @@ paths:
 
 ## Middleware Chain
 
-Global, in `app.ts`: Hono's built-in `requestId()` from `hono/request-id` → `App.onError(onErrorHandler)` → CORS → `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*` only. Everything else is per route, in this order: rate limit, `requireAuth()`, `zValidator`.
+Global, in `app.ts`: Hono's built-in `requestId()` from `hono/request-id` → `App.onError(onErrorHandler)` → CORS → `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*` only. Everything else is per route, in this order: rate limit, `requireAuth()`, `validate`.
 
 The request id: a caller's `X-Request-Id` is kept when it is ≤ 255 characters of `[A-Za-z0-9_=-]`, else the `cf-ray` header (the `generator` passed in `app.ts`), else a fresh UUID. The built-in sets the `X-Request-Id` response header before the route runs; `onErrorHandler` puts the same id in error bodies and the `unhandled_error` log record. Don't write a request-id middleware of your own; a test that builds its own small app uses the built-in with no options.
 
 ```ts
 health.get("/ready", rateLimiter("RATE_LIMIT_HEALTH", { windowSeconds: 60 }), handler);
-clients.post("/", requireAuth(), zValidator("json", ClientCreateRequestSchema), handler);
+clients.post("/", requireAuth(), validate("json", ClientCreateRequestSchema), handler);
 ```
 
 ## Handlers and Services
@@ -30,10 +30,12 @@ clients.post("/", requireAuth(), zValidator("json", ClientCreateRequestSchema), 
 
 ## Request Validation
 
-**ALWAYS** validate with `zValidator` from `@hono/zod-validator` and a named schema from `@repo/data-ops/{domain}` — never inline `z.object()`, raw `parse()`/`safeParse()`, or `c.req.json()` in a handler. Missing schema → add it to data-ops first.
+**ALWAYS** validate with `validate(target, schema)` from `apps/data-service/src/hono/validation.ts` and a named schema from `@repo/data-ops/{domain}` — never `zValidator` directly, inline `z.object()`, raw `parse()`/`safeParse()`, or `c.req.json()` in a handler. Missing schema → add it to data-ops first.
+
+`validate` is `zValidator` (kept for its `c.req.valid()` typing) with a hook that throws `AppError(<first issue's message>, "VALIDATION", 400, <its path joined by ".">)`, so a failure answers 400 `{ error, code: "VALIDATION", field?, requestId }`: only the first issue, `field` like `email`, `address.zip` or `items.0.name`, and no `field` when the path is empty (an object-level refine). A body sent as `application/json` that doesn't parse never reaches the hook: Hono throws `HTTPException(400, "Malformed JSON in request body")`, which the status table also answers as `VALIDATION`, without `field`.
 
 ```ts
-clients.get("/:id", requireAuth(), zValidator("param", IdParamSchema), async (c) => {
+clients.get("/:id", requireAuth(), validate("param", IdParamSchema), async (c) => {
   const { id } = c.req.valid("param");
   return c.json(unwrap(await clientService.getClientById(id)), 200);
 });
@@ -49,7 +51,7 @@ clients.get("/:id", requireAuth(), zValidator("param", IdParamSchema), async (c)
 | Middleware short-circuit, auth | `throw new AppError("Unauthorized", "UNAUTHORIZED", 401)` / `AppError("Account not approved", "NOT_APPROVED", 403)` | as above |
 | Middleware short-circuit, rate limit | `throw new HTTPException(429, { message })` from `hono/http-exception` | `{ error, code: "RATE_LIMITED", requestId }`, with `Retry-After` |
 | Any `HTTPException` | thrown | `code` from its status: 400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`. Built from a prepared JSON response, its body's own `code` wins, its other fields are kept (`field` only as a string), and its headers are written on the context, each `Set-Cookie` added and any other name replacing the context's value (not passed to `c.json`: behind CORS, Hono's `c.res` setter would put the context's back); `requestId` is always the request's |
-| Validation failure | `zValidator`'s own default, until #70 adds a hook that throws | 400 with Zod's `safeParse` result |
+| Validation failure | `validate(target, schema)`'s hook throws `AppError(<first issue's message>, "VALIDATION", 400, <path joined by ".">)`; malformed JSON is Hono's `HTTPException(400)` | 400 `{ error, code: "VALIDATION", field?, requestId }`, `field` omitted for an empty path and for malformed JSON |
 | Anything unexpected | let it propagate | 500 `{ error: "Internal server error", code: "INTERNAL", requestId }`, and one `unhandled_error` log record with secret values redacted. `err.message` never reaches the client |
 
 - Never `return c.json(...)` an error from middleware or a handler: it skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` in `apps/data-service/src/hono/middleware/` except `error-handler.ts`. Headers set with `c.header()` before the throw (e.g. `Retry-After`) are kept

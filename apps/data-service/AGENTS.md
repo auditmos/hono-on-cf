@@ -30,7 +30,7 @@ See the `hono.md` rule for the handler/service split, `Result`/`AppError` and ev
 2. `onError` - global error handler
 3. `cors` - CORS headers
 4. `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*`
-5. Route-specific, in this order: `rateLimiter`, `requireAuth()`, `zValidator`
+5. Route-specific, in this order: `rateLimiter`, `requireAuth()`, `validate` (`src/hono/validation.ts`: `zValidator` with a hook that throws, so a schema failure answers 400 `{ error, code: "VALIDATION", field?, requestId }` with the first issue)
 
 ## Endpoints
 
@@ -50,11 +50,11 @@ See the `hono.md` rule for the handler/service split, `Result`/`AppError` and ev
 - On success, `c.get("session")` → `{ session, user }` typed
 
 ```ts
-// Public — no middleware
-clients.get("/", zValidator(...), handler)
+// Public — no auth middleware
+clients.get("/", validate("query", PaginationRequestSchema), handler)
 
-// Protected — requireAuth() before validators
-clients.post("/", requireAuth(), zValidator(...), handler)
+// Protected — requireAuth() before validate, so a request without a session gets 401, not 400
+clients.post("/", requireAuth(), validate("json", ClientCreateRequestSchema), handler)
 ```
 
 **Service Bindings:** RPC methods on `WorkerEntrypoint` bypass HTTP entirely — no `requireAuth()` needed on them. Only `fetch()` goes through Hono middleware.
