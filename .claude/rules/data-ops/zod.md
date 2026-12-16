@@ -5,82 +5,18 @@ paths:
 
 # Zod v4 Rules
 
-## Schema Definition
+Schema naming (`Schema` / `RequestSchema` / `ResponseSchema`) is in this package's `AGENTS.md`.
 
-- Define schemas in `{domain}/schema.ts`
-- Derive types with `z.infer<typeof Schema>`
-- Use descriptive schema names ending in `Schema`
+## Where Schemas Live
 
-```ts
-export const UserSchema = z.object({
-  id: z.uuid(),
-  email: z.email(),
-  name: z.string().min(1).max(100),
-})
+- In `src/{domain}/schema.ts`, exported through the domain's `index.ts`
+- Derive every type with `z.infer<typeof X>` — never write a parallel interface
+- Write Zod schemas by hand; don't derive them from Drizzle tables. Zod validates input, Drizzle types the DB rows
+- Request validation happens in data-service through `zValidator` with these schemas (see the `hono.md` rule). Elsewhere, at an I/O boundary, use `safeParse()` and return the failure instead of throwing
 
-export type User = z.infer<typeof UserSchema>
-```
+## Zod 4, not Zod 3
 
-## Validation Patterns
-
-- Use `safeParse()` for error handling, not `parse()`
-- Return structured results, don't throw
-
-```ts
-const result = UserSchema.safeParse(input)
-if (!result.success) {
-  return { ok: false, errors: z.flattenError(result.error) }
-}
-return { ok: true, data: result.data }
-```
-
-## Schema Composition
-
-- Use `.extend()` to add fields, and `A.extend(B.shape)` to combine two schemas
-- Use `.pick()` / `.omit()` for partial schemas
-- Use `.partial()` for optional fields
-
-```ts
-const UserCreateSchema = UserSchema.omit({ id: true })
-const UserUpdateSchema = UserSchema.partial().required({ id: true })
-```
-
-## Common Patterns
-
-```ts
-// Enums
-const statusSchema = z.enum(['active', 'inactive', 'pending'])
-
-// Arrays with constraints
-const tagsSchema = z.array(z.string()).min(1).max(10)
-
-// Optional with default
-const limitSchema = z.number().int().positive().default(10)
-
-// Transform
-const trimmedString = z.string().transform(s => s.trim())
-
-// Refinements
-const passwordSchema = z.string()
-  .min(8)
-  .refine(p => /[A-Z]/.test(p), 'Must contain uppercase')
-  .refine(p => /[0-9]/.test(p), 'Must contain number')
-```
-
-## When Zod vs When Interface
-
-| Boundary | Use | Why |
-|----------|-----|-----|
-| External API responses | Zod schema + `z.infer` | Runtime data is untrusted — `safeParse` catches shape mismatches |
-| Internal service-to-service | Zod schema + `z.infer` | System boundary — validate at entry |
-| Internal module types (no I/O) | `interface` / `type` | No runtime data to validate, TS compiler is enough |
-| Request input (forms, params) | Zod schema + `z.infer` | User input is untrusted |
-
-- Derive types from schemas (`z.infer`), never duplicate as separate interfaces
-- External API fields: default to `.optional().default(fallback)` unless field is essential (id, name). External APIs return unpredictable shapes — strict schemas silently break as 502s
-
-## Integration with Drizzle
-
-- Create separate Zod schemas for validation (don't derive from Drizzle)
-- Use Zod for input validation, Drizzle types for DB operations
-- Keep schemas in sync manually or via codegen
+- String formats are top-level: `z.email()`, `z.uuid()`, `z.url()` — not `z.string().email()`
+- Custom messages use `error`: `.refine(fn, { error: "…" })`; a string shorthand like `.min(1, "Required")` still works
+- `z.flattenError(err)` / `z.treeifyError(err)` instead of `err.flatten()` / `err.format()`
+- Query params arrive as strings: use `z.coerce.number()` (see `PaginationRequestSchema`)

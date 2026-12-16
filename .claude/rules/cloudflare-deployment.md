@@ -1,3 +1,11 @@
+---
+paths:
+  - "apps/*/wrangler.jsonc"
+  - ".github/workflows/**"
+  - "scripts/deploy-target.ts"
+  - "scripts/init-project.ts"
+---
+
 # Cloudflare Deployment Rules
 
 ## Hostname Separation

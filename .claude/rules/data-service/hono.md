@@ -9,78 +9,53 @@ paths:
 
 - Type bindings via `Hono<{ Bindings: Env }>` (`Env` is ambient — no import)
 - Access env via `c.env`, not `process.env`
-- `App` in `apps/data-service/src/hono/app.ts` is not the Worker's default export: the `WorkerEntrypoint` class in `apps/data-service/src/index.ts` forwards `fetch()` to `App.fetch` (see `cloudflare-workers.md`)
+- `App` in `src/hono/app.ts` is not the Worker's default export: the `WorkerEntrypoint` class in `src/index.ts` forwards `fetch()` to `App.fetch`
 
 ## Middleware Chain
 
-Global, in `app.ts`: `requestId()` → `App.onError(onErrorHandler)` → CORS. Auth, rate limiting and validation are per route, in that order — not mounted on a path prefix:
+Global, in `app.ts`: `requestId()` → `App.onError(onErrorHandler)` → CORS → `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*` only. Everything else is per route, in this order: rate limit, `requireAuth()`, `zValidator`.
 
 ```ts
-App.use("*", requestId());
-App.onError(onErrorHandler);
-App.use("*", createCorsMiddleware());
-
+health.get("/ready", rateLimiter("RATE_LIMIT_HEALTH", { windowSeconds: 60 }), handler);
 clients.post("/", requireAuth(), zValidator("json", ClientCreateRequestSchema), handler);
 ```
 
-## Route Structure
+## Handlers and Services
 
-- Handlers: thin wrappers, call services
-- Services: business logic, call data-ops queries
-- Keep handlers focused on HTTP concerns
+- Handlers are thin: validate, call one service, map its `Result<T>` with the local `resultToResponse`
+- Services hold the business logic and data-ops calls, and return `Result<T>` from `types/result.ts` — never throw
+- `AppError` is `{ code, message, status, field? }`
+
+## Request Validation
+
+**ALWAYS** validate with `zValidator` from `@hono/zod-validator` and a named schema from `@repo/data-ops/{domain}` — never inline `z.object()`, raw `parse()`/`safeParse()`, or `c.req.json()` in a handler. Missing schema → add it to data-ops first.
 
 ```ts
-// handlers/client-handlers.ts
 clients.get("/:id", requireAuth(), zValidator("param", IdParamSchema), async (c) => {
   const { id } = c.req.valid("param");
   return resultToResponse(c, await clientService.getClientById(id));
 });
 ```
 
-## Request Validation
+## Errors
 
-**ALWAYS** use `zValidator` from `@hono/zod-validator` — never raw `z.parse()`, `z.safeParse()`, or manual `c.req.json()` parsing in handlers.
+| Source | How | Body |
+|---|---|---|
+| Service | return `{ ok: false, error: AppError }` | `{ error, code }` with the `AppError` status |
+| Middleware short-circuit (auth, rate limit) | `throw new HTTPException(status, { message })` from `hono/http-exception` | `{ error, requestId }`, written by `onErrorHandler` |
+| Validation failure | `zValidator`'s own default | 400 with Zod's `safeParse` result |
+| Anything unexpected | let it propagate | `{ error }` with 500, from `onErrorHandler` |
 
-**ALWAYS** import named schemas from `@repo/data-ops/{domain}` — never write inline `z.object()` inside `zValidator()`. If a schema doesn't exist yet, create it in the appropriate `data-ops` package first.
+- Never `return c.json(...)` an error from middleware: it skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` in `apps/data-service/src/hono/middleware/` except `error-handler.ts`. Headers set with `c.header()` before the throw (e.g. `Retry-After`) are kept
+- Don't add an `ApiError` class: `HTTPException` and `Result<T>` cover every request
+- A check that runs at Worker startup, outside any request (e.g. `assertCorsConfig`), throws its own typed error class — there is no Hono context, and the `no-raw-throw` Biome plugin bans `throw new Error(...)`
+- `ErrorResponseSchema` in `@repo/data-ops/client` describes both error bodies — change it with them
 
-```ts
-// CORRECT — named schema from data-ops
-import { zValidator } from '@hono/zod-validator'
-import { UserCreateSchema, UserIdParamSchema } from '@repo/data-ops/user'
+### Postgres errors
 
-app.post('/users',
-  zValidator('json', UserCreateSchema),
-  async (c) => {
-    const data = c.req.valid('json') // typed!
-  }
-)
+Drizzle wraps them in `DrizzleQueryError`: the pg error is in `error.cause`, and `error.message` is only `"Failed query: <SQL>\nparams: …"`. Map constraint violations by `error.cause.code` (`23505` = unique violation), as `isUniqueViolation` in `services/client-service.ts` does.
 
-app.get('/users/:id',
-  zValidator('param', UserIdParamSchema),
-  async (c) => {
-    const { id } = c.req.valid('param')
-  }
-)
+## Success Responses
 
-// WRONG — inline z.object()
-zValidator('param', z.object({ id: z.string().uuid() }))
-
-// WRONG — raw Zod parsing
-const body = await c.req.json()
-const data = UserCreateSchema.parse(body)
-```
-
-## Error Handling
-
-- Services return `Result<T>` (see `error-handling.md`) — never throw
-- Handlers map `Result<T>` to responses via the local `resultToResponse` helper
-- For middleware short-circuits (auth, rate limit, validation), throw `HTTPException` from `hono/http-exception` — the global `onErrorHandler` formats it
-- Don't introduce a new error class for request handling; the two surfaces above cover every request
-- A check that runs once at Worker startup, outside any request (e.g. `assertCorsConfig` in the constructor), throws its own typed error class: there is no Hono context for `HTTPException`, and `throw new Error(...)` is banned by the `no-raw-throw` Biome plugin
-
-## Response Patterns
-
-- Success: the service's data as-is — `c.json(result.data, status)`; a delete returns `c.body(null, 204)`
+- The service's data as-is: `c.json(result.data, status)`; a delete returns `c.body(null, 204)`
 - Lists: `{ data, pagination: { total, limit, offset, hasMore } }` (`ClientListResponseSchema`)
-- Service errors: `{ error, code }` with the `AppError` status, via `resultToResponse`
-- Thrown errors, written by `onErrorHandler`: `{ error, requestId }` for an `HTTPException`, `{ error }` with 500 for anything else

@@ -1,81 +1,31 @@
 # Universal TypeScript Rules
 
-## Type Safety
+Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), guarded index access (`noUncheckedIndexedAccess`), no `throw new Error(...)` in `src` (`no-raw-throw` plugin), no `.then()` chains (`no-then-chains` plugin). Fix the cause; never silence them.
 
-- Never use `any`—create explicit interfaces/types
-- Prefer `unknown` over `any`, narrow with type guards
-- Use `satisfies` for type-safe object literals with inference
-- Use `as const` for readonly literal types
-- Prefer discriminated unions over boolean flags
+## Types
 
-```ts
-// Good: discriminated union
-type Result<T> = { ok: true; data: T } | { ok: false; error: Error }
+- Prefer `unknown` over `any`, narrowed with type guards
+- Prefer discriminated unions over boolean flags: `{ ok: true; data: T } | { ok: false; error: E }`
+- `satisfies` for checked object literals, `as const` for readonly literals
+- Explicit return types on exported functions
+- `for...of` when the index isn't needed
 
-// Bad: boolean flag
-type Result<T> = { success: boolean; data?: T; error?: Error }
-```
+## Errors
 
-## Error Handling
-
-- Create custom error classes extending `Error`
-- Never `throw new Error(string)`—use typed errors. The `no-raw-throw` Biome plugin enforces this in `apps/*/src`, `packages/*/src` and `packages/*/config`; tests and `scripts/` are exempt
-- Use `Result<T>` pattern for recoverable errors
-- Let unexpected errors propagate for logging
-
-```ts
-class ValidationError extends Error {
-  constructor(public field: string, message: string) {
-    super(message)
-    this.name = 'ValidationError'
-  }
-}
-```
+- Throw a custom class extending `Error` with its own `name`
+- Return `Result<T>` for errors a caller should handle; let unexpected ones propagate to be logged
 
 ## Naming
 
-- Interfaces: `PascalCase` (no `I` prefix)
-- Types: `PascalCase`
-- Functions/variables: `camelCase`
-- Constants: `UPPER_SNAKE_CASE` for true constants
-- Files: `kebab-case.ts`
-- Explicit return types on public APIs
+- `PascalCase` types and interfaces (no `I` prefix), `camelCase` functions and variables, `UPPER_SNAKE_CASE` true constants, `kebab-case.ts` files
 
-## Array Access
+## Cloudflare
 
-- Always guard `array[i]` access — it returns `T | undefined`
-- Use `for...of` when index isn't needed
-- When index IS needed, add a guard:
-
-```ts
-// Bad
-for (let i = 0; i < items.length; i++) {
-  doSomething(items[i].name) // possibly undefined
-}
-
-// Good
-for (const item of items) {
-  doSomething(item.name)
-}
-
-// Good (when index needed)
-for (let i = 0; i < items.length; i++) {
-  const item = items[i]
-  if (!item) continue
-  doSomething(item.name)
-}
-```
-
-# Universal Cloudflare Rules
-
-- Use `wrangler.jsonc` instead of `wrangler.toml` for configuration
-
-# Universal Programming Rules
+- Configure Workers in `wrangler.jsonc`, never `wrangler.toml`
 
 ## Bug Fix Workflow
 
-When a bug is reported:
-1. Write a failing test that reproduces the bug — do not touch implementation yet
+1. Write a failing test that reproduces the bug — don't touch the implementation yet
 2. Show the failing test and propose a fix — wait for approval
-3. Implement the fix — the test should now pass
-4. Run full test suite to confirm no regressions
+3. Implement the fix — the test now passes
+4. Run the full suite to confirm no regressions

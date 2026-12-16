@@ -10,17 +10,16 @@
 ## Rules
 
 ### General
-- [General TypeScript & Cloudflare](.claude/rules/general.md): Type safety, error handling, naming, array access, bug fix workflow
-- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md): Hostname separation, custom domains, SSL/TLS
-- [Error Handling](.claude/rules/error-handling.md): Layered error approach across data-ops and data-service
+- [General TypeScript & Cloudflare](.claude/rules/general.md): What lint enforces, types, errors, naming, bug fix workflow
+- [Deep Modules](.claude/rules/deep-modules.md): Module boundaries, where new files belong
+- [Atomic Imports](.claude/rules/atomic-imports.md): Add a symbol in the same edit as its first use
+- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md): Hostname separation, custom domains, SSL/TLS, CI deploys
 
 ### data-ops
-- [Drizzle ORM](.claude/rules/data-ops/drizzle.md): Schema definitions, migrations, query patterns
-- [Zod Validation](.claude/rules/data-ops/zod.md): Schema naming conventions, request/response patterns
-- [Better Auth](.claude/rules/data-ops/better-auth.md): Auth config, auto-generated schema
-- [Neon Postgres](.claude/rules/data-ops/neon.md): Serverless DB connection patterns
+- [Database](.claude/rules/data-ops/database.md): Neon connection, Drizzle tables and queries, migrations
+- [Zod Validation](.claude/rules/data-ops/zod.md): Where schemas live, Zod 4 API
+- [Better Auth](.claude/rules/data-ops/better-auth.md): Auth config, schema changes, session limits
 
 ### data-service
-- [Hono](.claude/rules/data-service/hono.md): Handler/service/query pattern, middleware chain, Result type
-- [Cloudflare Workers](.claude/rules/data-service/cloudflare-workers.md): Worker patterns and bindings
-- [Storage](.claude/rules/data-service/storage.md): KV, R2, D1 patterns
+- [Hono](.claude/rules/data-service/hono.md): Middleware chain, handler/service split, validation, error responses
+- [Cloudflare Workers](.claude/rules/data-service/cloudflare-workers.md): Worker entry and runtime limits

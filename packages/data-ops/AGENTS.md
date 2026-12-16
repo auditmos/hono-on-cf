@@ -48,7 +48,7 @@ import { checkDatabase, type LivenessResponse } from "@repo/data-ops/health"
 ## Workflows
 
 **New domain:**
-1. Create `src/{domain}/table.ts` with Drizzle table
+1. Create `src/{domain}/table.ts` with Drizzle table, and add it to the `schema` array of all three `drizzle-{env}.config.ts`
 2. Add relations to `src/drizzle/relations.ts` if needed
 3. `pnpm run db:generate:dev` + `pnpm run db:migrate:dev`
 4. Create `src/{domain}/schema.ts` (Zod schemas)

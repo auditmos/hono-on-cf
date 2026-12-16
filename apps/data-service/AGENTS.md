@@ -23,13 +23,14 @@ src/
 
 ## Patterns
 
-See `hono.md` and `error-handling.md` rules for handler/service/query patterns and Result/AppError details.
+See the `hono.md` rule for the handler/service split, `Result`/`AppError` and every error response shape.
 
 **Middleware order** (in app.ts):
 1. `requestId()` - generates/passes correlation ID
 2. `onError` - global error handler
 3. `cors` - CORS headers
-4. Route-specific: `requireAuth()`, `rateLimiter`, `zValidator`
+4. `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*`
+5. Route-specific, in this order: `rateLimiter`, `requireAuth()`, `zValidator`
 
 ## Endpoints
 
