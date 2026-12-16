@@ -4,7 +4,7 @@ import { onErrorHandler } from "../middleware/error-handler";
 
 const mockGetSession = vi.fn();
 const mockGetClients = vi.fn();
-const mockGetClientById = vi.fn();
+const mockGetClient = vi.fn();
 const mockCreateClient = vi.fn();
 const mockUpdateClient = vi.fn();
 const mockDeleteClient = vi.fn();
@@ -15,9 +15,12 @@ vi.mock("@repo/data-ops/auth/server", () => ({
 	}),
 }));
 
-vi.mock("../services/client-service", () => ({
+// Mocked at the database boundary, so every request runs the real service and
+// proves how it maps what data-ops returns or throws. The schemas stay real.
+vi.mock("@repo/data-ops/client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@repo/data-ops/client")>()),
 	getClients: mockGetClients,
-	getClientById: mockGetClientById,
+	getClient: mockGetClient,
 	createClient: mockCreateClient,
 	updateClient: mockUpdateClient,
 	deleteClient: mockDeleteClient,
@@ -33,9 +36,34 @@ const UNAPPROVED_SESSION = {
 	user: { id: "user-2", email: "b@example.com", name: "B", approved: false },
 };
 
-const VALID_UUID = "00000000-0000-0000-0000-000000000001";
+// Version 4 UUIDs: Zod 4's `z.uuid()` rejects a version-0 id such as 00000000-…-000000000001.
+const VALID_UUID = "3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e";
+const UNKNOWN_UUID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
-// Wired like app.ts, so auth short-circuits are formatted by onErrorHandler.
+const CLIENT = { id: VALID_UUID, name: "Test", surname: "User", email: "t@example.com" };
+
+const NOT_FOUND_BODY = (id: string) => ({
+	error: "Client not found",
+	code: "NOT_FOUND",
+	requestId: id,
+});
+
+const CONFLICT_BODY = (id: string) => ({
+	error: "Email already exists",
+	code: "CONFLICT",
+	field: "email",
+	requestId: id,
+});
+
+/** What Drizzle throws for a failed query: the SQL in `message`, the pg error in `cause`. */
+const drizzleQueryError = (pgCode: string) =>
+	new Error("Failed query: insert into clients\nparams: t@example.com", {
+		cause: Object.assign(new Error("duplicate key value violates unique constraint"), {
+			code: pgCode,
+		}),
+	});
+
+// Wired like app.ts, so every error body is written by onErrorHandler.
 const makeApp = async () => {
 	const { default: clients } = await import("./client-handlers");
 	const app = new Hono();
@@ -44,22 +72,55 @@ const makeApp = async () => {
 	return app.route("/clients", clients);
 };
 
+const authed = (requestIdHeader: string, init: RequestInit = {}): RequestInit => ({
+	...init,
+	headers: {
+		Authorization: "Bearer tok",
+		"Content-Type": "application/json",
+		"x-request-id": requestIdHeader,
+	},
+});
+
 describe("client handlers", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
 
-	it("GET / returns 200 without auth", async () => {
+	it("GET / answers 200 { data, pagination } as data-ops returned it, without auth", async () => {
 		const app = await makeApp();
-
-		mockGetClients.mockResolvedValueOnce({
-			ok: true,
-			data: { items: [], meta: { total: 0, limit: 10, offset: 0, hasMore: false } },
-		});
+		const list = {
+			data: [CLIENT],
+			pagination: { total: 1, limit: 10, offset: 0, hasMore: false },
+		};
+		mockGetClients.mockResolvedValueOnce(list);
 
 		const res = await app.request("/clients");
 
 		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual(list);
+	});
+
+	it("GET /:id answers 200 with the client as-is", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+		mockGetClient.mockResolvedValueOnce(CLIENT);
+
+		const res = await app.request(`/clients/${VALID_UUID}`, authed("req-get"));
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual(CLIENT);
+	});
+
+	it("GET /:id answers 404 { error, code, requestId } for an unknown client", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+		mockGetClient.mockResolvedValueOnce(null);
+
+		const res = await app.request(`/clients/${UNKNOWN_UUID}`, authed("req-404"));
+
+		expect(res.status).toBe(404);
+		expect(res.headers.get("x-request-id")).toBe("req-404");
+		expect(await res.json()).toEqual(NOT_FOUND_BODY("req-404"));
 	});
 
 	it("GET /:id returns 401 without auth", async () => {
@@ -101,22 +162,114 @@ describe("client handlers", () => {
 		expect(await res.json()).toEqual({ error: "Account not approved", requestId: "req-403" });
 	});
 
-	it("POST / returns 201 with approved user and valid body", async () => {
+	it("POST / answers 201 with the created client as-is", async () => {
 		const app = await makeApp();
-
 		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
-		mockCreateClient.mockResolvedValueOnce({
-			ok: true,
-			data: { id: VALID_UUID, name: "Test", surname: "User", email: "t@example.com" },
-		});
+		mockCreateClient.mockResolvedValueOnce(CLIENT);
 
-		const res = await app.request("/clients", {
-			method: "POST",
-			headers: { Authorization: "Bearer tok", "Content-Type": "application/json" },
-			body: JSON.stringify({ name: "Test", surname: "User", email: "t@example.com" }),
-		});
+		const res = await app.request(
+			"/clients",
+			authed("req-201", {
+				method: "POST",
+				body: JSON.stringify({ name: "Test", surname: "User", email: "t@example.com" }),
+			}),
+		);
 
 		expect(res.status).toBe(201);
+		expect(await res.json()).toEqual(CLIENT);
+	});
+
+	it("POST / answers 409 { error, code, field, requestId } when the email is taken", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+		mockCreateClient.mockImplementationOnce(async () => {
+			throw drizzleQueryError("23505");
+		});
+
+		const res = await app.request(
+			"/clients",
+			authed("req-409-post", {
+				method: "POST",
+				body: JSON.stringify({ name: "Test", surname: "User", email: "t@example.com" }),
+			}),
+		);
+
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual(CONFLICT_BODY("req-409-post"));
+	});
+
+	it("POST / answers the generic 500 for a database error that is not a unique violation", async () => {
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const app = await makeApp();
+			mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+			mockCreateClient.mockImplementationOnce(async () => {
+				throw drizzleQueryError("23503");
+			});
+
+			const res = await app.request(
+				"/clients",
+				authed("req-500", {
+					method: "POST",
+					body: JSON.stringify({ name: "Test", surname: "User", email: "t@example.com" }),
+				}),
+			);
+
+			expect(res.status).toBe(500);
+			expect(await res.json()).toEqual({
+				error: "Internal server error",
+				code: "INTERNAL",
+				requestId: "req-500",
+			});
+			expect(consoleError).toHaveBeenCalledTimes(1);
+		} finally {
+			consoleError.mockRestore();
+		}
+	});
+
+	it("PUT /:id answers 200 with the updated client as-is", async () => {
+		const app = await makeApp();
+		const updated = { ...CLIENT, name: "Renamed" };
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+		mockUpdateClient.mockResolvedValueOnce(updated);
+
+		const res = await app.request(
+			`/clients/${VALID_UUID}`,
+			authed("req-put", { method: "PUT", body: JSON.stringify({ name: "Renamed" }) }),
+		);
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual(updated);
+	});
+
+	it("PUT /:id answers 409 { error, code, field, requestId } when the email is taken", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+		mockUpdateClient.mockImplementationOnce(async () => {
+			throw drizzleQueryError("23505");
+		});
+
+		const res = await app.request(
+			`/clients/${VALID_UUID}`,
+			authed("req-409-put", { method: "PUT", body: JSON.stringify({ email: "t@example.com" }) }),
+		);
+
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual(CONFLICT_BODY("req-409-put"));
+	});
+
+	it("PUT /:id answers 404 { error, code, requestId } for an unknown client", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+		mockUpdateClient.mockResolvedValueOnce(null);
+
+		const res = await app.request(
+			`/clients/${UNKNOWN_UUID}`,
+			authed("req-404-put", { method: "PUT", body: JSON.stringify({ name: "Renamed" }) }),
+		);
+
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual(NOT_FOUND_BODY("req-404-put"));
 	});
 
 	it("PUT /:id returns 401 without auth", async () => {
@@ -127,6 +280,34 @@ describe("client handlers", () => {
 		const res = await app.request(`/clients/${VALID_UUID}`, { method: "PUT" });
 
 		expect(res.status).toBe(401);
+	});
+
+	it("DELETE /:id answers 204 with an empty body", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+		mockDeleteClient.mockResolvedValueOnce(true);
+
+		const res = await app.request(
+			`/clients/${VALID_UUID}`,
+			authed("req-204", { method: "DELETE" }),
+		);
+
+		expect(res.status).toBe(204);
+		expect(await res.text()).toBe("");
+	});
+
+	it("DELETE /:id answers 404 with the same body as GET for an unknown client", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+		mockDeleteClient.mockResolvedValueOnce(false);
+
+		const res = await app.request(
+			`/clients/${UNKNOWN_UUID}`,
+			authed("req-404-delete", { method: "DELETE" }),
+		);
+
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual(NOT_FOUND_BODY("req-404-delete"));
 	});
 
 	it("DELETE /:id returns 401 without auth", async () => {
