@@ -20,7 +20,8 @@ describe("seed script", () => {
 		const result = runSeedWithoutDatabaseEnv();
 
 		expect(result.status).toBe(1);
-		expect(result.stderr).toContain("MissingDatabaseEnvError");
+		expect(result.stderr).toContain("InvariantError");
+		expect(result.stderr).not.toContain("MissingDatabaseEnvError");
 		expect(result.stderr).toContain("Missing required DATABASE_* environment variables");
 	});
 });

@@ -6,11 +6,9 @@ import { InvariantError } from "../errors";
 
 const schema = { ...authSchema, ...authRelations };
 
-export class MissingDatabaseEnvError extends Error {
-	constructor() {
-		super("Missing required DATABASE_* environment variables");
-		this.name = "MissingDatabaseEnvError";
-	}
+/** The one source of this message, for `config/auth.ts` and the seed script. */
+export function missingDatabaseEnvError(): InvariantError {
+	return new InvariantError("Missing required DATABASE_* environment variables");
 }
 
 let db: ReturnType<typeof drizzle<typeof schema>>;
