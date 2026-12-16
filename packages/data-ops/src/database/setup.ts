@@ -2,21 +2,13 @@
 import { drizzle } from "drizzle-orm/neon-http";
 import * as authSchema from "../drizzle/auth-schema";
 import * as authRelations from "../drizzle/relations";
+import { InvariantError } from "../errors";
 
 const schema = { ...authSchema, ...authRelations };
 
-export class DatabaseNotInitializedError extends Error {
-	constructor() {
-		super("Database not initialized");
-		this.name = "DatabaseNotInitializedError";
-	}
-}
-
-export class MissingDatabaseEnvError extends Error {
-	constructor() {
-		super("Missing required DATABASE_* environment variables");
-		this.name = "MissingDatabaseEnvError";
-	}
+/** The one source of this message, for `config/auth.ts` and the seed script. */
+export function missingDatabaseEnvError(): InvariantError {
+	return new InvariantError("Missing required DATABASE_* environment variables");
 }
 
 let db: ReturnType<typeof drizzle<typeof schema>>;
@@ -34,7 +26,7 @@ export function initDatabase(connection: { host: string; username: string; passw
 
 export function getDb() {
 	if (!db) {
-		throw new DatabaseNotInitializedError();
+		throw new InvariantError("Database not initialized: call initDatabase() first");
 	}
 	return db;
 }

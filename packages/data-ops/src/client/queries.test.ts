@@ -1,4 +1,5 @@
 import { getDb } from "../database/setup";
+import { InvariantError } from "../errors";
 
 vi.mock("../database/setup", () => ({
 	getDb: vi.fn(),
@@ -27,14 +28,15 @@ describe("createClient", () => {
 		).resolves.toEqual(row);
 	});
 
-	it("rejects with ClientNotCreatedError when the insert returns no row", async () => {
+	it("rejects with an InvariantError when the insert returns no row", async () => {
 		stubInsertReturning([]);
 		const { createClient } = await import("./queries");
 
-		await expect(
-			createClient({ name: "Ada", surname: "Lovelace", email: "ada@example.com" }),
-		).rejects.toMatchObject({
-			name: "ClientNotCreatedError",
+		const creating = createClient({ name: "Ada", surname: "Lovelace", email: "ada@example.com" });
+
+		await expect(creating).rejects.toBeInstanceOf(InvariantError);
+		await expect(creating).rejects.toMatchObject({
+			name: "InvariantError",
 			message: "Failed to create client",
 		});
 	});

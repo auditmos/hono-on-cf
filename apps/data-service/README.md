@@ -13,6 +13,8 @@ Backend service for long-running tasks and API endpoints also place to utilize C
 #### [`src/hono/`](./src/hono/)
 Hono Framework.
 
+- **`app.ts`** - Main entrypoint
+
 ##### [`src/hono/handlers/`](./src/hono/handlers)
 Route definitions with validation.
 
@@ -21,10 +23,6 @@ Session auth (`requireAuth()`) and rate limiting.
 
 ##### [`src/hono/services/`](./src/hono/services)
 Business logic layer.
-
-##### [`src/hono/utils/`](./src/hono/utils)
-
-- **`app.ts`** - Main entrypoint
 
 ##### Endpoints
 

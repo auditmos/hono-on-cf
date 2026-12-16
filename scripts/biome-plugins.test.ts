@@ -22,10 +22,10 @@ function pluginMessages(relPath: string): string[] {
 
 let probeCount = 0;
 
-// Plugins are scoped by path in biome.json, so the probe has to sit where real middleware sits.
-function probeMiddleware(source: string): string[] {
+// Plugins are scoped by path in biome.json, so a probe has to sit where the code it stands for sits.
+function probeIn(dir: string, source: string): string[] {
 	probeCount += 1;
-	const relPath = `${MIDDLEWARE}/zz-plugin-probe-${process.pid}-${probeCount}.ts`;
+	const relPath = `${dir}/zz-plugin-probe-${process.pid}-${probeCount}.ts`;
 	writeFileSync(join(ROOT, relPath), source);
 	try {
 		return pluginMessages(relPath);
@@ -34,7 +34,31 @@ function probeMiddleware(source: string): string[] {
 	}
 }
 
+const probeMiddleware = (source: string): string[] => probeIn(MIDDLEWARE, source);
+
+const MIDDLEWARE_JSON_MESSAGE =
+	"Middleware must throw (`AppError` or `HTTPException`), so `onErrorHandler` writes the error body with its `requestId`.";
+
+describe("no-then-chains plugin", () => {
+	it("reports a .then() chain in data-service source", () => {
+		const messages = probeIn(
+			"apps/data-service/src",
+			`export const probe = (url: string) => fetch(url).then((r) => r);
+`,
+		);
+		expect(messages).toEqual(["Use `await` instead of a `.then()` chain."]);
+	});
+});
+
 describe("no-middleware-json-response plugin", () => {
+	it("tells middleware to throw an AppError or HTTPException", () => {
+		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
+
+export const probe: MiddlewareHandler = async (c) => c.json({ error: "Unauthorized" }, 401);
+`);
+		expect(messages).toEqual([MIDDLEWARE_JSON_MESSAGE]);
+	});
+
 	it("rejects middleware that writes its own JSON response", () => {
 		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
 
@@ -70,7 +94,7 @@ export const probe: MiddlewareHandler = async (c, next) => {
 	it.each([
 		[`${MIDDLEWARE}/error-handler.ts`, "writes every error body"],
 		[`${MIDDLEWARE}/require-auth.test.ts`, "builds test apps"],
-		["apps/data-service/src/hono/handlers/client-handlers.ts", "maps Result to a response"],
+		["apps/data-service/src/hono/handlers/client-handlers.ts", "answers with c.json"],
 	])("leaves %s alone (it %s)", (relPath) => {
 		expect(pluginMessages(relPath)).toEqual([]);
 	});

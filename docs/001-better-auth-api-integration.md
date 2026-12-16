@@ -203,6 +203,8 @@ The rate limiter runs before the auth handler. Exceeded requests return `429 Too
 
 `requireAuth()` checks session validity **and** account approval in one middleware:
 
+> **Note (#69):** the two `HTTPException`s below became `AppError`s from `@repo/data-ops/errors`: `throw new AppError("Unauthorized", "UNAUTHORIZED", 401)` and `throw new AppError("Account not approved", "NOT_APPROVED", 403)`. The sample below is kept as written.
+
 ```ts
 // apps/data-service/src/hono/middleware/require-auth.ts
 export const requireAuth = (): MiddlewareHandler => {
@@ -228,7 +230,7 @@ export const requireAuth = (): MiddlewareHandler => {
 
 - 401 = no valid session (missing/expired/invalid token)
 - 403 = valid session but `approved === false` (unapproved account)
-- Both are thrown, so the global `onErrorHandler` writes the body: `{ error, requestId }`. (Changed 2026-12-16: these previously returned `{ error }` directly, without `requestId`.)
+- Both are thrown, so the global `onErrorHandler` writes the body: `{ error, code, requestId }`, with `code` `UNAUTHORIZED` (401) or `NOT_APPROVED` (403). (Changed 2026-12-16: these first returned `{ error }` directly, without `requestId`; #69 added `code`.)
 
 After `requireAuth()` runs, `c.get("session")` provides typed `{ session, user }` data.
 
@@ -251,6 +253,8 @@ App.route("/clients", clients);
 ```
 
 ### Public vs Protected Endpoint Examples
+
+> **Note (#69):** `resultToResponse` was replaced by `unwrap` from `@repo/data-ops/errors`: handlers now answer `c.json(unwrap(await clientService.x()), status)`, and `onErrorHandler` writes every error body. **Note (#70):** `zValidator(...)` was replaced by `validate(...)` from `apps/data-service/src/hono/validation.ts`, so a schema failure answers 400 `{ error, code: "VALIDATION", field?, requestId }`. The sample below is kept as written.
 
 ```ts
 // apps/data-service/src/hono/handlers/client-handlers.ts

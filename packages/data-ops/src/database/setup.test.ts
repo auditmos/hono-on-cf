@@ -59,13 +59,18 @@ describe("getDb", () => {
 		vi.resetModules();
 	});
 
-	it("throws a DatabaseNotInitializedError before initDatabase() runs", async () => {
+	it("throws an InvariantError naming initDatabase() before initDatabase() runs", async () => {
 		const setup = await import("./setup");
+		// Imported after resetModules, so it is the class setup.ts was loaded with.
+		const { InvariantError } = await import("../errors");
 
+		expect(() => setup.getDb()).toThrow(InvariantError);
 		expect(() => setup.getDb()).toThrow(
-			expect.objectContaining({ name: "DatabaseNotInitializedError" }),
+			expect.objectContaining({
+				name: "InvariantError",
+				message: "Database not initialized: call initDatabase() first",
+			}),
 		);
-		expect(() => setup.getDb()).toThrow(setup.DatabaseNotInitializedError);
 	});
 
 	it("returns the instance once initDatabase() has run", async () => {
@@ -74,5 +79,21 @@ describe("getDb", () => {
 		const db = setup.initDatabase({ host: "h", username: "u", password: "p" });
 
 		expect(setup.getDb()).toBe(db);
+	});
+});
+
+// The seed script throws this from a child process, where its test can read only stderr.
+describe("missingDatabaseEnvError", () => {
+	it("returns the InvariantError config/auth.ts and the seed script throw", async () => {
+		const { missingDatabaseEnvError } = await import("./setup");
+		const { InvariantError } = await import("../errors");
+
+		const error = missingDatabaseEnvError();
+
+		expect(error).toBeInstanceOf(InvariantError);
+		expect(error).toMatchObject({
+			name: "InvariantError",
+			message: "Missing required DATABASE_* environment variables",
+		});
 	});
 });

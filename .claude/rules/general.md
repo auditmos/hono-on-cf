@@ -12,8 +12,9 @@ Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), guarded in
 
 ## Errors
 
-- Throw a custom class extending `Error` with its own `name`
-- Return `Result<T>` for errors a caller should handle; let unexpected ones propagate to be logged
+- The error classes live in `@repo/data-ops/errors` (`docs/decisions/error-handling.md`): `AppError(message, code, status, field?)` for an expected failure whose message reaches the client, `InvariantError(message)` for a wiring mistake, which becomes a logged, generic 500
+- Return `Result<T>` (from `@repo/data-ops/errors`) for errors a caller should handle, and `unwrap` it in the handler; let unexpected ones propagate to be logged
+- A check outside any request (a startup check, a missing env var, an uninitialised singleton) throws `InvariantError` too. No class outside `@repo/data-ops/errors` extends `Error`; review enforces it, as no lint rule does yet
 
 ## Naming
 

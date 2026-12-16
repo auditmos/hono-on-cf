@@ -1,67 +1,47 @@
-import { zValidator } from "@hono/zod-validator";
 import {
 	ClientCreateRequestSchema,
 	ClientUpdateRequestSchema,
 	IdParamSchema,
 	PaginationRequestSchema,
 } from "@repo/data-ops/client";
-import type { Context } from "hono";
+import { unwrap } from "@repo/data-ops/errors";
 import { Hono } from "hono";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { requireAuth } from "../middleware/require-auth";
 import * as clientService from "../services/client-service";
-import type { Result } from "../types/result";
-
-function resultToResponse<T>(
-	c: Context,
-	result: Result<T>,
-	successStatus: ContentfulStatusCode = 200,
-) {
-	if (!result.ok)
-		return c.json(
-			{ error: result.error.message, code: result.error.code },
-			result.error.status as ContentfulStatusCode,
-		);
-	return c.json(result.data, successStatus);
-}
+import { validate } from "../validation";
 
 const clients = new Hono<{ Bindings: Env }>();
 
-clients.get("/", zValidator("query", PaginationRequestSchema), async (c) => {
+clients.get("/", validate("query", PaginationRequestSchema), async (c) => {
 	const query = c.req.valid("query");
-	return resultToResponse(c, await clientService.getClients(query));
+	return c.json(unwrap(await clientService.getClients(query)), 200);
 });
 
-clients.get("/:id", requireAuth(), zValidator("param", IdParamSchema), async (c) => {
+clients.get("/:id", requireAuth(), validate("param", IdParamSchema), async (c) => {
 	const { id } = c.req.valid("param");
-	return resultToResponse(c, await clientService.getClientById(id));
+	return c.json(unwrap(await clientService.getClientById(id)), 200);
 });
 
-clients.post("/", requireAuth(), zValidator("json", ClientCreateRequestSchema), async (c) => {
+clients.post("/", requireAuth(), validate("json", ClientCreateRequestSchema), async (c) => {
 	const data = c.req.valid("json");
-	return resultToResponse(c, await clientService.createClient(data), 201);
+	return c.json(unwrap(await clientService.createClient(data)), 201);
 });
 
 clients.put(
 	"/:id",
 	requireAuth(),
-	zValidator("param", IdParamSchema),
-	zValidator("json", ClientUpdateRequestSchema),
+	validate("param", IdParamSchema),
+	validate("json", ClientUpdateRequestSchema),
 	async (c) => {
 		const { id } = c.req.valid("param");
 		const data = c.req.valid("json");
-		return resultToResponse(c, await clientService.updateClient(id, data));
+		return c.json(unwrap(await clientService.updateClient(id, data)), 200);
 	},
 );
 
-clients.delete("/:id", requireAuth(), zValidator("param", IdParamSchema), async (c) => {
+clients.delete("/:id", requireAuth(), validate("param", IdParamSchema), async (c) => {
 	const { id } = c.req.valid("param");
-	const result = await clientService.deleteClient(id);
-	if (!result.ok)
-		return c.json(
-			{ error: result.error.message, code: result.error.code },
-			result.error.status as ContentfulStatusCode,
-		);
+	unwrap(await clientService.deleteClient(id));
 	return c.body(null, 204);
 });
 

@@ -13,49 +13,59 @@ paths:
 
 ## Middleware Chain
 
-Global, in `app.ts`: `requestId()` → `App.onError(onErrorHandler)` → CORS → `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*` only. Everything else is per route, in this order: rate limit, `requireAuth()`, `zValidator`.
+Global, in `app.ts`: Hono's built-in `requestId()` from `hono/request-id` → `App.onError(onErrorHandler)` → CORS → `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*` only. Everything else is per route, in this order: rate limit, `requireAuth()`, `validate`.
+
+The request id: a caller's `X-Request-Id` is kept when it is ≤ 255 characters of `[A-Za-z0-9_=-]`, else the `cf-ray` header (the `generator` passed in `app.ts`), else a fresh UUID. The built-in sets the `X-Request-Id` response header before the route runs; `onErrorHandler` puts the same id in error bodies and the `unhandled_error` log record. Don't write a request-id middleware of your own; a test that builds its own small app uses the built-in with no options.
 
 ```ts
 health.get("/ready", rateLimiter("RATE_LIMIT_HEALTH", { windowSeconds: 60 }), handler);
-clients.post("/", requireAuth(), zValidator("json", ClientCreateRequestSchema), handler);
+clients.post("/", requireAuth(), validate("json", ClientCreateRequestSchema), handler);
 ```
 
 ## Handlers and Services
 
-- Handlers are thin: validate, call one service, map its `Result<T>` with the local `resultToResponse`
-- Services hold the business logic and data-ops calls, and return `Result<T>` from `types/result.ts` — never throw
-- `AppError` is `{ code, message, status, field? }`
+- Handlers are thin: validate, call one service, answer `c.json(unwrap(await service.x()), status)`. `unwrap` returns the data or throws the failed result's `AppError`, so a handler never writes error JSON
+- Services hold the business logic and data-ops calls, and return `Result<T>` for failures their caller should expect: `{ ok: false, error: new AppError(message, code, status, field?) }`. They never throw those; anything unexpected propagates
+- `AppError`, `Result`, `unwrap`, `ErrorCode` and `isUniqueViolation` are imported only from `@repo/data-ops/errors`. The contract and this template's adaptation: `docs/decisions/error-handling.md`
 
 ## Request Validation
 
-**ALWAYS** validate with `zValidator` from `@hono/zod-validator` and a named schema from `@repo/data-ops/{domain}` — never inline `z.object()`, raw `parse()`/`safeParse()`, or `c.req.json()` in a handler. Missing schema → add it to data-ops first.
+**ALWAYS** validate with `validate(target, schema)` from `apps/data-service/src/hono/validation.ts` and a named schema from `@repo/data-ops/{domain}` — never `zValidator` directly, inline `z.object()`, raw `parse()`/`safeParse()`, or `c.req.json()` in a handler. Missing schema → add it to data-ops first.
+
+`validate` is `zValidator` (kept for its `c.req.valid()` typing) with a hook that throws `AppError(<first issue's message>, "VALIDATION", 400, <its path joined by ".">)`, so a failure answers 400 `{ error, code: "VALIDATION", field?, requestId }`: only the first issue, `field` like `email`, `address.zip` or `items.0.name`, and no `field` when the path is empty (an object-level refine). A body sent as `application/json` that doesn't parse never reaches the hook: Hono throws `HTTPException(400, "Malformed JSON in request body")`, which the status table also answers as `VALIDATION`, without `field`.
 
 ```ts
-clients.get("/:id", requireAuth(), zValidator("param", IdParamSchema), async (c) => {
+clients.get("/:id", requireAuth(), validate("param", IdParamSchema), async (c) => {
   const { id } = c.req.valid("param");
-  return resultToResponse(c, await clientService.getClientById(id));
+  return c.json(unwrap(await clientService.getClientById(id)), 200);
 });
 ```
 
 ## Errors
 
+`onErrorHandler` is the one function that writes an error body. Every body is `{ error, code, field?, requestId }`:
+
 | Source | How | Body |
 |---|---|---|
-| Service | return `{ ok: false, error: AppError }` | `{ error, code }` with the `AppError` status |
-| Middleware short-circuit (auth, rate limit) | `throw new HTTPException(status, { message })` from `hono/http-exception` | `{ error, requestId }`, written by `onErrorHandler` |
-| Validation failure | `zValidator`'s own default | 400 with Zod's `safeParse` result |
-| Anything unexpected | let it propagate | `{ error }` with 500, from `onErrorHandler` |
+| Service failure | return `{ ok: false, error: new AppError(…) }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status; never logged |
+| Middleware short-circuit, auth | `throw new AppError("Unauthorized", "UNAUTHORIZED", 401)` / `AppError("Account not approved", "NOT_APPROVED", 403)` | as above |
+| Middleware short-circuit, rate limit | `throw new HTTPException(429, { message })` from `hono/http-exception` | `{ error, code: "RATE_LIMITED", requestId }`, with `Retry-After` |
+| Any `HTTPException` | thrown | `code` from its status: 400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`. Built from a prepared JSON response, its body's own `code` wins, its other fields are kept (`field` only as a string), and its headers are written on the context, each `Set-Cookie` added and any other name replacing the context's value (not passed to `c.json`: behind CORS, Hono's `c.res` setter would put the context's back); `requestId` is always the request's |
+| Validation failure | `validate(target, schema)`'s hook throws `AppError(<first issue's message>, "VALIDATION", 400, <path joined by ".">)`; malformed JSON is Hono's `HTTPException(400)` | 400 `{ error, code: "VALIDATION", field?, requestId }`, `field` omitted for an empty path and for malformed JSON |
+| Anything unexpected | let it propagate | 500 `{ error: "Internal server error", code: "INTERNAL", requestId }`, and one `unhandled_error` log record with secret values redacted. `err.message` never reaches the client |
 
-- Never `return c.json(...)` an error from middleware: it skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` in `apps/data-service/src/hono/middleware/` except `error-handler.ts`. Headers set with `c.header()` before the throw (e.g. `Retry-After`) are kept
-- Don't add an `ApiError` class: `HTTPException` and `Result<T>` cover every request
-- A check that runs at Worker startup, outside any request (e.g. `assertCorsConfig`), throws its own typed error class — there is no Hono context, and the `no-raw-throw` Biome plugin bans `throw new Error(...)`
-- `ErrorResponseSchema` in `@repo/data-ops/client` describes both error bodies — change it with them
+- Never `return c.json(...)` an error from middleware or a handler: it skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` in `apps/data-service/src/hono/middleware/` except `error-handler.ts`. Headers set with `c.header()` before the throw (e.g. `Retry-After`) are kept
+- An `HTTPException` of 5xx is logged like an unexpected error; a 4xx and an `AppError` are never logged
+- Don't add an `ApiError` class: no frontend calls this API, and `AppError`, `HTTPException` and `Result<T>` cover every request
+- A check that runs at Worker startup, outside any request (e.g. `assertCorsConfig`), throws `InvariantError(message)` from `@repo/data-ops/errors`: there is no Hono context, a wiring mistake is no `AppError`, and the `no-raw-throw` Biome plugin bans `throw new Error(...)`. Don't add an error class of your own; only `@repo/data-ops/errors` extends `Error`
+- `ErrorResponseSchema` in `@repo/data-ops/errors` describes every error body — change it with them
+- Known deviations, by decision: Better Auth's own `/api/auth/*` errors are `{ message, code }`, and an unknown route answers Hono's plain-text `404 Not Found`
 
 ### Postgres errors
 
-Drizzle wraps them in `DrizzleQueryError`: the pg error is in `error.cause`, and `error.message` is only `"Failed query: <SQL>\nparams: …"`. Map constraint violations by `error.cause.code` (`23505` = unique violation), as `isUniqueViolation` in `services/client-service.ts` does.
+Drizzle wraps them in `DrizzleQueryError`: the pg error is in `error.cause`, and `error.message` is only `"Failed query: <SQL>\nparams: …"`. Map constraint violations by `error.cause.code` (`23505` = unique violation) with `isUniqueViolation` from `@repo/data-ops/errors`, as `services/client-service.ts` does.
 
 ## Success Responses
 
-- The service's data as-is: `c.json(result.data, status)`; a delete returns `c.body(null, 204)`
+- The service's data as-is: `c.json(unwrap(result), status)`; a delete calls `unwrap(result)` and returns `c.body(null, 204)`
 - Lists: `{ data, pagination: { total, limit, offset, hasMore } }` (`ClientListResponseSchema`)

@@ -4,6 +4,7 @@
 	"description": "Manage auth, database, schemas, and queries",
 	"exports": {
 		"./client": "./src/client/index.ts",
+		"./errors": "./src/errors.ts",
 		"./health": "./src/health/index.ts",
 		"./auth/*": "./src/auth/*.ts",
 		"./database/*": "./src/database/*.ts",

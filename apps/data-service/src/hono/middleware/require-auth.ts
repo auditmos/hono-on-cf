@@ -1,6 +1,6 @@
 import { getAuth } from "@repo/data-ops/auth/server";
+import { AppError } from "@repo/data-ops/errors";
 import type { MiddlewareHandler } from "hono";
-import { HTTPException } from "hono/http-exception";
 
 type AuthSession = Awaited<ReturnType<ReturnType<typeof getAuth>["api"]["getSession"]>>;
 
@@ -20,11 +20,11 @@ export const requireAuth = (): MiddlewareHandler => {
 		});
 
 		if (!session) {
-			throw new HTTPException(401, { message: "Unauthorized" });
+			throw new AppError("Unauthorized", "UNAUTHORIZED", 401);
 		}
 
 		if (!session.user.approved) {
-			throw new HTTPException(403, { message: "Account not approved" });
+			throw new AppError("Account not approved", "NOT_APPROVED", 403);
 		}
 
 		c.set("session", session);

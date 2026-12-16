@@ -24,9 +24,10 @@ src/
 ├── database/
 │   ├── setup.ts       # getDb() connection
 │   └── seed/          # Data seeding utilities
-└── auth/
-    ├── setup.ts       # Auth config (providers, plugins)
-    └── server.ts      # Auth server instance
+├── auth/
+│   ├── setup.ts       # Auth config (providers, plugins)
+│   └── server.ts      # Auth server instance
+└── errors.ts          # Error contract: AppError, InvariantError, Result, unwrap, ErrorResponseSchema
 ```
 
 ## Consumer imports
@@ -34,6 +35,7 @@ src/
 ```ts
 import { getClient, ClientSchema, type Client } from "@repo/data-ops/client"
 import { checkDatabase, type LivenessResponse } from "@repo/data-ops/health"
+import { AppError, type Result, unwrap, ErrorResponseSchema } from "@repo/data-ops/errors"
 ```
 
 ## Zod Schema Naming
