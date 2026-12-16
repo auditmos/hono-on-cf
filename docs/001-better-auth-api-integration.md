@@ -252,6 +252,8 @@ App.route("/clients", clients);
 
 ### Public vs Protected Endpoint Examples
 
+> **Note (#69):** `resultToResponse` was replaced by `unwrap` from `@repo/data-ops/errors`: handlers now answer `c.json(unwrap(await clientService.x()), status)`, and `onErrorHandler` writes every error body. The sample below is kept as written.
+
 ```ts
 // apps/data-service/src/hono/handlers/client-handlers.ts
 

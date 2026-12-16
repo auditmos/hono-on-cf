@@ -24,9 +24,9 @@ clients.post("/", requireAuth(), zValidator("json", ClientCreateRequestSchema), 
 
 ## Handlers and Services
 
-- Handlers are thin: validate, call one service, map its `Result<T>` with the local `resultToResponse`
-- Services hold the business logic and data-ops calls, and return `Result<T>` from `types/result.ts` — never throw
-- `AppError` is `{ code, message, status, field? }`
+- Handlers are thin: validate, call one service, answer `c.json(unwrap(await service.x()), status)`. `unwrap` returns the data or throws the failed result's `AppError`, so a handler never writes error JSON
+- Services hold the business logic and data-ops calls, and return `Result<T>` for failures their caller should expect: `{ ok: false, error: new AppError(message, code, status, field?) }`. They never throw those; anything unexpected propagates
+- `AppError`, `Result`, `unwrap`, `ErrorCode` and `isUniqueViolation` are imported only from `@repo/data-ops/errors`. The contract and this template's adaptation: `docs/decisions/error-handling.md`
 
 ## Request Validation
 
@@ -35,30 +35,35 @@ clients.post("/", requireAuth(), zValidator("json", ClientCreateRequestSchema), 
 ```ts
 clients.get("/:id", requireAuth(), zValidator("param", IdParamSchema), async (c) => {
   const { id } = c.req.valid("param");
-  return resultToResponse(c, await clientService.getClientById(id));
+  return c.json(unwrap(await clientService.getClientById(id)), 200);
 });
 ```
 
 ## Errors
 
+`onErrorHandler` is the one function that writes an error body. Every body is `{ error, code, field?, requestId }`:
+
 | Source | How | Body |
 |---|---|---|
-| Service | return `{ ok: false, error: AppError }` | `{ error, code }` with the `AppError` status |
-| Middleware short-circuit (auth, rate limit) | `throw new HTTPException(status, { message })` from `hono/http-exception` | `{ error, requestId }`, written by `onErrorHandler` |
-| Validation failure | `zValidator`'s own default | 400 with Zod's `safeParse` result |
-| Anything unexpected | let it propagate | 500 `{ error: "Internal server error", code: "INTERNAL", requestId }`, from `onErrorHandler`, which logs one `unhandled_error` record with secret values redacted. `err.message` never reaches the client |
+| Service failure | return `{ ok: false, error: new AppError(…) }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status; never logged |
+| Middleware short-circuit, auth | `throw new AppError("Unauthorized", "UNAUTHORIZED", 401)` / `AppError("Account not approved", "NOT_APPROVED", 403)` | as above |
+| Middleware short-circuit, rate limit | `throw new HTTPException(429, { message })` from `hono/http-exception` | `{ error, code: "RATE_LIMITED", requestId }`, with `Retry-After` |
+| Any `HTTPException` | thrown | `code` from its status: 400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`. Built from a prepared JSON response, its body's own `code` wins and its other fields and headers are kept; `requestId` is always the request's |
+| Validation failure | `zValidator`'s own default, until #70 adds a hook that throws | 400 with Zod's `safeParse` result |
+| Anything unexpected | let it propagate | 500 `{ error: "Internal server error", code: "INTERNAL", requestId }`, and one `unhandled_error` log record with secret values redacted. `err.message` never reaches the client |
 
-- Never `return c.json(...)` an error from middleware: it skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` in `apps/data-service/src/hono/middleware/` except `error-handler.ts`. Headers set with `c.header()` before the throw (e.g. `Retry-After`) are kept
-- An `HTTPException` of 5xx keeps its own body and is logged like an unexpected error; a 4xx is never logged
-- Don't add an `ApiError` class: `HTTPException` and `Result<T>` cover every request
+- Never `return c.json(...)` an error from middleware or a handler: it skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` in `apps/data-service/src/hono/middleware/` except `error-handler.ts`. Headers set with `c.header()` before the throw (e.g. `Retry-After`) are kept
+- An `HTTPException` of 5xx is logged like an unexpected error; a 4xx and an `AppError` are never logged
+- Don't add an `ApiError` class: no frontend calls this API, and `AppError`, `HTTPException` and `Result<T>` cover every request
 - A check that runs at Worker startup, outside any request (e.g. `assertCorsConfig`), throws its own typed error class — there is no Hono context, and the `no-raw-throw` Biome plugin bans `throw new Error(...)`
-- `ErrorResponseSchema` in `@repo/data-ops/client` describes both error bodies — change it with them
+- `ErrorResponseSchema` in `@repo/data-ops/errors` describes every error body — change it with them
+- Known deviations, by decision: Better Auth's own `/api/auth/*` errors are `{ message, code }`, and an unknown route answers Hono's plain-text `404 Not Found`
 
 ### Postgres errors
 
-Drizzle wraps them in `DrizzleQueryError`: the pg error is in `error.cause`, and `error.message` is only `"Failed query: <SQL>\nparams: …"`. Map constraint violations by `error.cause.code` (`23505` = unique violation), as `isUniqueViolation` in `services/client-service.ts` does.
+Drizzle wraps them in `DrizzleQueryError`: the pg error is in `error.cause`, and `error.message` is only `"Failed query: <SQL>\nparams: …"`. Map constraint violations by `error.cause.code` (`23505` = unique violation) with `isUniqueViolation` from `@repo/data-ops/errors`, as `services/client-service.ts` does.
 
 ## Success Responses
 
-- The service's data as-is: `c.json(result.data, status)`; a delete returns `c.body(null, 204)`
+- The service's data as-is: `c.json(unwrap(result), status)`; a delete calls `unwrap(result)` and returns `c.body(null, 204)`
 - Lists: `{ data, pagination: { total, limit, offset, hasMore } }` (`ClientListResponseSchema`)
