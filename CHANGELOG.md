@@ -1,3 +1,27 @@
+# [1.15.0](https://github.com/auditmos/hono-on-cf/compare/v1.14.2...v1.15.0) (2026-12-16)
+
+
+### Bug Fixes
+
+* **data-service:** answer unexpected errors with a generic 500 body ([#67](https://github.com/auditmos/hono-on-cf/issues/67)) ([1686576](https://github.com/auditmos/hono-on-cf/commit/1686576c005044adbf972b402f7457f3d12a2145))
+* **data-service:** keep every prepared Set-Cookie and only a string field ([#69](https://github.com/auditmos/hono-on-cf/issues/69)) ([fe3ca61](https://github.com/auditmos/hono-on-cf/commit/fe3ca61edcdb6c9293239420ea2685983f395eff)), closes [Context#newResponse](https://github.com/Context/issues/newResponse)
+* **data-service:** keep only well-formed caller request ids ([#68](https://github.com/auditmos/hono-on-cf/issues/68)) ([02b260f](https://github.com/auditmos/hono-on-cf/commit/02b260fdc11dca90b6556a7389d1cf78f7f1e8bb))
+* **data-service:** log an HTTPException of 5xx, never a 4xx ([#67](https://github.com/auditmos/hono-on-cf/issues/67)) ([fa84a76](https://github.com/auditmos/hono-on-cf/commit/fa84a767d13d0f50fc3a674fc8e6a287d0de6d84))
+* **data-service:** log one unhandled_error record per unexpected error ([#67](https://github.com/auditmos/hono-on-cf/issues/67)) ([79a97af](https://github.com/auditmos/hono-on-cf/commit/79a97af7cbcb063425cfd57c2ab6e31f85cf1db5))
+* **data-service:** prepared headers win in the real App, behind CORS ([#69](https://github.com/auditmos/hono-on-cf/issues/69)) ([4033aab](https://github.com/auditmos/hono-on-cf/commit/4033aab5dce55139fd398d37b4ba2f879b5bfb01))
+* **data-service:** redact secret env values in the unhandled_error record ([#67](https://github.com/auditmos/hono-on-cf/issues/67)) ([9368fa5](https://github.com/auditmos/hono-on-cf/commit/9368fa57e8b468b7a70d6403731e0e9215891298))
+
+
+### Features
+
+* **data-ops:** add the errors module with AppError, unwrap and ErrorResponseSchema ([#69](https://github.com/auditmos/hono-on-cf/issues/69)) ([6ee2151](https://github.com/auditmos/hono-on-cf/commit/6ee2151837d30b9e3f24b7187a2acddf9dd249ea))
+* **data-service:** client routes validate through validate(), answering the contract body ([#70](https://github.com/auditmos/hono-on-cf/issues/70)) ([77fdc96](https://github.com/auditmos/hono-on-cf/commit/77fdc96b00683df5024e7994fb3135dad11d83f4))
+* **data-service:** give every HTTPException body a code and keep a prepared response ([#69](https://github.com/auditmos/hono-on-cf/issues/69)) ([6f372c7](https://github.com/auditmos/hono-on-cf/commit/6f372c7ef91d7ef9abdd250fe412ed84add3da2e))
+* **data-service:** render a thrown AppError in onErrorHandler ([#69](https://github.com/auditmos/hono-on-cf/issues/69)) ([6eb2ed9](https://github.com/auditmos/hono-on-cf/commit/6eb2ed980823f18d6b7e12c8cf33009180e8bb29))
+* **data-service:** requireAuth throws AppError with UNAUTHORIZED and NOT_APPROVED ([#69](https://github.com/auditmos/hono-on-cf/issues/69)) ([c753592](https://github.com/auditmos/hono-on-cf/commit/c7535920a028ee61a851f93238baf44d2f50b66d))
+* **data-service:** validate() throws the first Zod issue as a VALIDATION AppError ([#70](https://github.com/auditmos/hono-on-cf/issues/70)) ([0a76865](https://github.com/auditmos/hono-on-cf/commit/0a76865a0752779d8b04769f88032b51fa0537fd))
+* **lint:** middleware plugin names AppError; probe proves no-then-chains reports ([#69](https://github.com/auditmos/hono-on-cf/issues/69)) ([dbe807a](https://github.com/auditmos/hono-on-cf/commit/dbe807a632c2d7238c69168f47bf1cf7b898c8ff))
+
 ## [1.14.2](https://github.com/auditmos/hono-on-cf/compare/v1.14.1...v1.14.2) (2026-12-16)
 
 
