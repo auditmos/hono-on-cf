@@ -83,8 +83,10 @@ function describeError(err: Error, secrets: string[]): UnhandledErrorRecord["err
 
 /**
  * `onError` catches the error, so the Worker never records it: this line is the
- * only trace an incident leaves. It carries the matched route pattern, never the
- * URL, headers or body, so nothing the caller sent is read back out of the log.
+ * only trace an incident leaves. `route` is the matched pattern, not the URL, and
+ * secret env values are redacted. The record still holds what the caller sent:
+ * `requestId` can be their own `x-request-id`, and a Drizzle error's message and
+ * stack carry the query's parameters (e.g. an email).
  */
 function logUnexpectedFailure(c: Context, err: Error, requestId: string): void {
 	const record: UnhandledErrorRecord = {
