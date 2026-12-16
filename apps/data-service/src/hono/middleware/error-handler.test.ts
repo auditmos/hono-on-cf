@@ -66,17 +66,77 @@ describe("onErrorHandler", () => {
 	});
 });
 
-/** The secret names `.example.vars` declares, one `KEY=` per line. */
-const exampleVarsKeys = (): string[] =>
-	exampleVars
+/** The secret names a vars file declares, read as `secretTemplateKeys()` in `scripts/worker-config.test.ts` does. */
+const keysOf = (text: string): string[] =>
+	text
 		.split("\n")
-		.map((line) => /^([A-Z][A-Z0-9_]*)=/.exec(line.trim())?.[1])
-		.filter((key): key is string => key !== undefined);
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0 && !line.startsWith("#") && line.includes("="))
+		.map((line) => line.split("=")[0]?.trim())
+		.filter((key): key is string => Boolean(key));
+
+const exampleVarsKeys = (): string[] => keysOf(exampleVars);
 
 describe("SECRET_ENV_KEYS", () => {
 	it("names exactly the keys of .example.vars", () => {
 		expect(exampleVarsKeys().length).toBeGreaterThan(0);
 		expect([...SECRET_ENV_KEYS].sort()).toEqual(exampleVarsKeys().sort());
+	});
+});
+
+describe("keysOf, the .example.vars key extraction", () => {
+	// The grammar `sync-secrets.sh` pushes secrets by and `secretTemplateKeys()`
+	// in `scripts/worker-config.test.ts` reads: on a line that is not blank, does
+	// not start with `#` and contains `=`, the trimmed text before the first `=`.
+	// Neither can be imported into workerd, so the table pins this copy to it.
+	const FORMS: { line: string; key: string | null }[] = [
+		{ line: "NEW_SECRET=x", key: "NEW_SECRET" },
+		{ line: "  NEW_SECRET=x", key: "NEW_SECRET" },
+		{ line: "\tNEW_SECRET=x", key: "NEW_SECRET" },
+		{ line: "NEW_SECRET =x", key: "NEW_SECRET" },
+		{ line: "NEW_SECRET = x", key: "NEW_SECRET" },
+		{ line: "NEW_SECRET=x  ", key: "NEW_SECRET" },
+		{ line: "NEW_SECRET=x\r", key: "NEW_SECRET" },
+		{ line: "NEW_SECRET=", key: "NEW_SECRET" },
+		{ line: "NEW_SECRET=a=b", key: "NEW_SECRET" },
+		{ line: "new_secret=x", key: "new_secret" },
+		{ line: "newSecret=x", key: "newSecret" },
+		{ line: "_NEW_SECRET=x", key: "_NEW_SECRET" },
+		{ line: "NEW-SECRET=x", key: "NEW-SECRET" },
+		{ line: "1NEW_SECRET=x", key: "1NEW_SECRET" },
+		{ line: "export NEW_SECRET=x", key: "export NEW_SECRET" },
+		{ line: "DATABASE_HOST=again", key: "DATABASE_HOST" },
+		{ line: "# NEW_SECRET=x", key: null },
+		{ line: "#NEW_SECRET=x", key: null },
+		{ line: "  # NEW_SECRET=x", key: null },
+		{ line: "NEW_SECRET", key: null },
+		{ line: "", key: null },
+		{ line: "   ", key: null },
+		{ line: "=x", key: null },
+		{ line: " = x", key: null },
+	];
+
+	const lines = exampleVars.split("\n");
+	const POSITIONS: { position: string; insert: (line: string) => string }[] = [
+		{ position: "first", insert: (line) => [line, ...lines].join("\n") },
+		{
+			position: "middle",
+			insert: (line) => {
+				const half = Math.floor(lines.length / 2);
+				return [...lines.slice(0, half), line, ...lines.slice(half)].join("\n");
+			},
+		},
+		{ position: "last, no newline after", insert: (line) => [...lines, line].join("\n") },
+	];
+
+	const CASES = FORMS.flatMap((form) => POSITIONS.map((place) => ({ ...form, ...place })));
+
+	// A line that declares a key adds one to the list, so `names exactly the keys
+	// of .example.vars` fails until SECRET_ENV_KEYS names it too.
+	it.each(CASES)("reads $line as $key at the $position line", ({ line, key, insert }) => {
+		const expected = key === null ? [...SECRET_ENV_KEYS] : [...SECRET_ENV_KEYS, key];
+
+		expect(keysOf(insert(line)).sort()).toEqual(expected.sort());
 	});
 });
 
