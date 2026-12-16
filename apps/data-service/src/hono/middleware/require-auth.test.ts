@@ -50,7 +50,11 @@ describe("requireAuth", () => {
 		});
 
 		expect(res.status).toBe(401);
-		expect(await res.json()).toEqual({ error: "Unauthorized", requestId: "req-401" });
+		expect(await res.json()).toEqual({
+			error: "Unauthorized",
+			code: "UNAUTHORIZED",
+			requestId: "req-401",
+		});
 		expect(res.headers.get("x-request-id")).toBe("req-401");
 	});
 
@@ -73,7 +77,11 @@ describe("requireAuth", () => {
 		});
 
 		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({ error: "Account not approved", requestId: "req-403" });
+		expect(await res.json()).toEqual({
+			error: "Account not approved",
+			code: "NOT_APPROVED",
+			requestId: "req-403",
+		});
 	});
 
 	it("passes through and sets session on context when user is approved", async () => {

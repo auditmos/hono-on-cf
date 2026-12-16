@@ -123,14 +123,21 @@ describe("client handlers", () => {
 		expect(await res.json()).toEqual(NOT_FOUND_BODY("req-404"));
 	});
 
-	it("GET /:id returns 401 without auth", async () => {
+	it("GET /:id answers 401 { error, code, requestId } without a session", async () => {
 		const app = await makeApp();
 
 		mockGetSession.mockResolvedValueOnce(null);
 
-		const res = await app.request(`/clients/${VALID_UUID}`);
+		const res = await app.request(`/clients/${VALID_UUID}`, {
+			headers: { "x-request-id": "req-401" },
+		});
 
 		expect(res.status).toBe(401);
+		expect(await res.json()).toEqual({
+			error: "Unauthorized",
+			code: "UNAUTHORIZED",
+			requestId: "req-401",
+		});
 	});
 
 	it("POST / returns 401 without auth", async () => {
@@ -159,7 +166,11 @@ describe("client handlers", () => {
 		});
 
 		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({ error: "Account not approved", requestId: "req-403" });
+		expect(await res.json()).toEqual({
+			error: "Account not approved",
+			code: "NOT_APPROVED",
+			requestId: "req-403",
+		});
 	});
 
 	it("POST / answers 201 with the created client as-is", async () => {
