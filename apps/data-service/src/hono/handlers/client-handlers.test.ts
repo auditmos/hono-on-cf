@@ -331,3 +331,130 @@ describe("client handlers", () => {
 		expect(res.status).toBe(401);
 	});
 });
+
+describe("client handlers: request validation", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	const postClient = (requestIdHeader: string, body: string) =>
+		authed(requestIdHeader, { method: "POST", body });
+
+	it("POST / answers 400 VALIDATION with the email issue's message and field", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+
+		const res = await app.request(
+			"/clients",
+			postClient(
+				"req-email",
+				JSON.stringify({ name: "Ada", surname: "Lovelace", email: "ada@example" }),
+			),
+		);
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({
+			error: "Invalid email format",
+			code: "VALIDATION",
+			field: "email",
+			requestId: "req-email",
+		});
+		expect(mockCreateClient).not.toHaveBeenCalled();
+	});
+
+	it("POST / answers only the first failing issue", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+
+		const res = await app.request(
+			"/clients",
+			postClient("req-first", JSON.stringify({ name: "", surname: "", email: "x" })),
+		);
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({
+			error: "Name is required",
+			code: "VALIDATION",
+			field: "name",
+			requestId: "req-first",
+		});
+	});
+
+	it("GET / answers 400 VALIDATION on field limit for limit=abc, without a session", async () => {
+		const app = await makeApp();
+
+		const res = await app.request("/clients?limit=abc", {
+			headers: { "x-request-id": "req-limit" },
+		});
+		const body = await res.json();
+
+		expect(res.status).toBe(400);
+		// Zod's default wording for `limit` is not bound (issue #70), only that it is a message.
+		expect(body).toEqual({
+			error: expect.any(String),
+			code: "VALIDATION",
+			field: "limit",
+			requestId: "req-limit",
+		});
+		expect(mockGetClients).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["GET", undefined],
+		["PUT", JSON.stringify({ name: "Ada" })],
+		["DELETE", undefined],
+	])(
+		"%s /not-a-uuid answers 400 { error: 'Invalid ID format', field: 'id' }",
+		async (method, body) => {
+			const app = await makeApp();
+			mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+
+			const res = await app.request("/clients/not-a-uuid", authed("req-id", { method, body }));
+
+			expect(res.status).toBe(400);
+			expect(await res.json()).toEqual({
+				error: "Invalid ID format",
+				code: "VALIDATION",
+				field: "id",
+				requestId: "req-id",
+			});
+		},
+	);
+
+	it("PUT /:id answers 400 'At least one field required' with no field key for {}", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+
+		const res = await app.request(
+			`/clients/${VALID_UUID}`,
+			authed("req-empty", { method: "PUT", body: "{}" }),
+		);
+		const body = await res.json();
+
+		expect(res.status).toBe(400);
+		expect(body).toEqual({
+			error: "At least one field required",
+			code: "VALIDATION",
+			requestId: "req-empty",
+		});
+		expect(body).not.toHaveProperty("field");
+		expect(mockUpdateClient).not.toHaveBeenCalled();
+	});
+
+	it("POST / answers 400 'Malformed JSON in request body' for a JSON body that does not parse", async () => {
+		const app = await makeApp();
+		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
+
+		const res = await app.request("/clients", postClient("req-json", "{not json"));
+		const body = await res.json();
+
+		expect(res.status).toBe(400);
+		expect(body).toEqual({
+			error: "Malformed JSON in request body",
+			code: "VALIDATION",
+			requestId: "req-json",
+		});
+		expect(body).not.toHaveProperty("field");
+		expect(mockCreateClient).not.toHaveBeenCalled();
+	});
+});

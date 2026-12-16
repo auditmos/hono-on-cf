@@ -1,4 +1,3 @@
-import { zValidator } from "@hono/zod-validator";
 import {
 	ClientCreateRequestSchema,
 	ClientUpdateRequestSchema,
@@ -9,20 +8,21 @@ import { unwrap } from "@repo/data-ops/errors";
 import { Hono } from "hono";
 import { requireAuth } from "../middleware/require-auth";
 import * as clientService from "../services/client-service";
+import { validate } from "../validation";
 
 const clients = new Hono<{ Bindings: Env }>();
 
-clients.get("/", zValidator("query", PaginationRequestSchema), async (c) => {
+clients.get("/", validate("query", PaginationRequestSchema), async (c) => {
 	const query = c.req.valid("query");
 	return c.json(unwrap(await clientService.getClients(query)), 200);
 });
 
-clients.get("/:id", requireAuth(), zValidator("param", IdParamSchema), async (c) => {
+clients.get("/:id", requireAuth(), validate("param", IdParamSchema), async (c) => {
 	const { id } = c.req.valid("param");
 	return c.json(unwrap(await clientService.getClientById(id)), 200);
 });
 
-clients.post("/", requireAuth(), zValidator("json", ClientCreateRequestSchema), async (c) => {
+clients.post("/", requireAuth(), validate("json", ClientCreateRequestSchema), async (c) => {
 	const data = c.req.valid("json");
 	return c.json(unwrap(await clientService.createClient(data)), 201);
 });
@@ -30,8 +30,8 @@ clients.post("/", requireAuth(), zValidator("json", ClientCreateRequestSchema), 
 clients.put(
 	"/:id",
 	requireAuth(),
-	zValidator("param", IdParamSchema),
-	zValidator("json", ClientUpdateRequestSchema),
+	validate("param", IdParamSchema),
+	validate("json", ClientUpdateRequestSchema),
 	async (c) => {
 		const { id } = c.req.valid("param");
 		const data = c.req.valid("json");
@@ -39,7 +39,7 @@ clients.put(
 	},
 );
 
-clients.delete("/:id", requireAuth(), zValidator("param", IdParamSchema), async (c) => {
+clients.delete("/:id", requireAuth(), validate("param", IdParamSchema), async (c) => {
 	const { id } = c.req.valid("param");
 	unwrap(await clientService.deleteClient(id));
 	return c.body(null, 204);
