@@ -14,12 +14,12 @@ This guide will help you get started.
 ┌─────────────────────────────────────────────────────────────┐
 │  1. DESIGN                                                  │
 │     User: "I need a feature for X"                          │
-│     → dd-w agent creates design doc in /docs/NNN-*.md       │
+│     → Claude Code writes a design doc in /docs/NNN-*.md     │
 │     → User reviews, iterates if needed                      │
 ├─────────────────────────────────────────────────────────────┤
 │  2. IMPLEMENT                                               │
 │     User: "Implement doc NNN"                               │
-│     → dd-i agent reads doc, implements across codebase      │
+│     → Claude Code reads doc, implements across codebase     │
 │     → Rules auto-apply based on files being edited          │
 ├─────────────────────────────────────────────────────────────┤
 │  3. DEPLOY                                                  │
@@ -32,8 +32,6 @@ This guide will help you get started.
 
 | Primitive | Role |
 |-----------|------|
-| `dd-w` | Writes design docs with full project context |
-| `dd-i` | Implements from design docs following all rules |
 | `.claude/rules/*` | Auto-load per file path, enforce patterns |
 | `*/CLAUDE.md` | Package-specific context |
 
