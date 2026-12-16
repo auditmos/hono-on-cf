@@ -1,4 +1,4 @@
-import { AppError } from "@repo/data-ops/errors";
+import { AppError, InvariantError } from "@repo/data-ops/errors";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
@@ -160,6 +160,31 @@ describe("onErrorHandler logging", () => {
 			method: "GET",
 			route: "/clients/:id",
 			error: { name: "Error", message: DB_ERROR, stack: expect.stringContaining(DB_ERROR) },
+		});
+	});
+
+	it("answers an InvariantError with the generic 500 and logs it by its name", async () => {
+		const message = "Database not initialized: call initDatabase() first";
+		const app = makeMountedApp(() => {
+			throw new InvariantError(message);
+		});
+
+		const res = await app.request("/clients/42");
+
+		expect(res.status).toBe(500);
+		const requestId = res.headers.get("x-request-id");
+		expect(requestId).toBeTruthy();
+		expect(await res.json()).toEqual({
+			error: "Internal server error",
+			code: "INTERNAL",
+			requestId,
+		});
+		expect(loggedRecord()).toEqual({
+			message: "unhandled_error",
+			requestId,
+			method: "GET",
+			route: "/clients/:id",
+			error: { name: "InvariantError", message, stack: expect.stringContaining(message) },
 		});
 	});
 
