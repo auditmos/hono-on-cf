@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { onErrorHandler } from "./error-handler";
+// workerd's node:fs can't read the repository; Vite inlines the file instead.
+import exampleVars from "../../../.example.vars?raw";
+import { onErrorHandler, SECRET_ENV_KEYS } from "./error-handler";
 import { requestId } from "./request-id";
 
 const makeApp = (throwSomething: () => never) => {
@@ -61,6 +63,20 @@ describe("onErrorHandler", () => {
 			code: "INTERNAL",
 			requestId,
 		});
+	});
+});
+
+/** The secret names `.example.vars` declares, one `KEY=` per line. */
+const exampleVarsKeys = (): string[] =>
+	exampleVars
+		.split("\n")
+		.map((line) => /^([A-Z][A-Z0-9_]*)=/.exec(line.trim())?.[1])
+		.filter((key): key is string => key !== undefined);
+
+describe("SECRET_ENV_KEYS", () => {
+	it("names exactly the keys of .example.vars", () => {
+		expect(exampleVarsKeys().length).toBeGreaterThan(0);
+		expect([...SECRET_ENV_KEYS].sort()).toEqual(exampleVarsKeys().sort());
 	});
 });
 
@@ -152,6 +168,18 @@ describe("onErrorHandler logging", () => {
 
 		expect(logged.message).toBe("password pgpass7 rejected");
 		expect(logged.stack).toContain("password pgpass7 rejected");
+	});
+
+	it("redacts the value of every key in .example.vars", async () => {
+		const bindings = Object.fromEntries(exampleVarsKeys().map((key) => [key, `value-of-${key}`]));
+
+		const logged = await loggedErrorUnder(Object.values(bindings).join(" "), bindings);
+
+		expect(logged.message).toBe(
+			exampleVarsKeys()
+				.map(() => "[redacted]")
+				.join(" "),
+		);
 	});
 
 	it("redacts a secret that contains another whole, leaving no tail of it", async () => {

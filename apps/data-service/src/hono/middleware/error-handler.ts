@@ -43,7 +43,7 @@ interface UnhandledErrorRecord {
  * The keys of `.example.vars` ("Secrets only"). A driver can echo the credential
  * it was handed back inside an error message, so their values never reach the log.
  */
-const SECRET_ENV_KEYS = [
+export const SECRET_ENV_KEYS = [
 	"DATABASE_HOST",
 	"DATABASE_USERNAME",
 	"DATABASE_PASSWORD",
