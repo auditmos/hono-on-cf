@@ -1,7 +1,6 @@
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { createErrorResponse, isError } from "../utils/error-handling";
 
 function toContentfulStatusCode(code: number): ContentfulStatusCode {
 	if (code >= 400 && code <= 599) return code as ContentfulStatusCode;
@@ -31,20 +30,19 @@ async function getHttpExceptionMessage(e: HTTPException): Promise<string> {
 	}
 }
 
-export async function onErrorHandler(err: unknown, c: Context) {
+/**
+ * The one place an error body is written. Hono hands `onError` only `Error`
+ * instances; anything else thrown propagates past it.
+ */
+export async function onErrorHandler(err: Error, c: Context) {
 	const requestId = c.get("requestId") || "unknown";
+	c.header("x-request-id", requestId);
 
 	if (err instanceof HTTPException) {
 		const msg = await getHttpExceptionMessage(err);
-		c.header("x-request-id", requestId);
 		return c.json({ error: msg, requestId }, toContentfulStatusCode(err.status));
 	}
 
-	c.header("x-request-id", requestId);
-
-	if (isError(err)) {
-		return c.json(createErrorResponse(err), 500);
-	}
-
-	return c.json({ error: "Internal server error" }, 500);
+	// Never `err.message`: a Drizzle error's message is the SQL and its parameters.
+	return c.json({ error: "Internal server error", code: "INTERNAL", requestId }, 500);
 }

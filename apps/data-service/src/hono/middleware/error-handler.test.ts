@@ -42,16 +42,24 @@ describe("onErrorHandler", () => {
 		expect(body.error).toBe("I'm a teapot");
 	});
 
-	it("returns 500 with error message for generic Error", async () => {
+	it("answers a generic Error with the generic 500 body, never its message", async () => {
+		// Drizzle's message for a failed query is the SQL plus the row's values.
 		const app = makeApp(() => {
-			throw new Error("boom went wrong");
+			throw new Error("Failed query: select * from clients\nparams: ada@example.com");
 		});
 
 		const res = await app.request("/boom");
 
 		expect(res.status).toBe(500);
-		const body = (await res.json()) as { error: string };
-		expect(body.error).toBe("boom went wrong");
-		expect(res.headers.get("x-request-id")).toBeTruthy();
+		const text = await res.text();
+		expect(text).not.toContain("select");
+		expect(text).not.toContain("ada@example.com");
+		const requestId = res.headers.get("x-request-id");
+		expect(requestId).toBeTruthy();
+		expect(JSON.parse(text)).toEqual({
+			error: "Internal server error",
+			code: "INTERNAL",
+			requestId,
+		});
 	});
 });
