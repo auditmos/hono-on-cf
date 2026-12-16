@@ -57,7 +57,7 @@ clients.get("/:id", requireAuth(), validate("param", IdParamSchema), async (c) =
 - Never `return c.json(...)` an error from middleware or a handler: it skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` in `apps/data-service/src/hono/middleware/` except `error-handler.ts`. Headers set with `c.header()` before the throw (e.g. `Retry-After`) are kept
 - An `HTTPException` of 5xx is logged like an unexpected error; a 4xx and an `AppError` are never logged
 - Don't add an `ApiError` class: no frontend calls this API, and `AppError`, `HTTPException` and `Result<T>` cover every request
-- A check that runs at Worker startup, outside any request (e.g. `assertCorsConfig`), throws its own typed error class — there is no Hono context, and the `no-raw-throw` Biome plugin bans `throw new Error(...)`
+- A check that runs at Worker startup, outside any request (e.g. `assertCorsConfig`), throws `InvariantError(message)` from `@repo/data-ops/errors`: there is no Hono context, a wiring mistake is no `AppError`, and the `no-raw-throw` Biome plugin bans `throw new Error(...)`. Don't add an error class of your own; only `@repo/data-ops/errors` extends `Error`
 - `ErrorResponseSchema` in `@repo/data-ops/errors` describes every error body — change it with them
 - Known deviations, by decision: Better Auth's own `/api/auth/*` errors are `{ message, code }`, and an unknown route answers Hono's plain-text `404 Not Found`
 
