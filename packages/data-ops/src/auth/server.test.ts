@@ -27,12 +27,16 @@ describe("auth server", () => {
 		vi.resetModules();
 	});
 
-	it("getAuth throws when auth not initialized", async () => {
+	it("getAuth throws an InvariantError naming setAuth() when auth not initialized", async () => {
 		const { getAuth } = await import("./server");
+		// Imported after resetModules, so it is the class server.ts was loaded with.
+		const { InvariantError } = await import("../errors");
+
+		expect(() => getAuth()).toThrow(InvariantError);
 		expect(() => getAuth()).toThrow(
 			expect.objectContaining({
-				name: "AuthNotInitializedError",
-				message: "Auth not initialized",
+				name: "InvariantError",
+				message: "Auth not initialized: call setAuth() first",
 			}),
 		);
 	});
