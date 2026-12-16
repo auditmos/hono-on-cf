@@ -27,7 +27,7 @@ hono-on-cf follows the error contract shared by the four Cloudflare templates (t
 | 5 | built (#70): `validate(target, schema)` | `apps/data-service/src/hono/validation.ts` |
 | 6 | built (#67) | `apps/data-service/src/hono/middleware/error-handler.ts` |
 | 7 | built (#68): Hono's built-in `requestId()` | `apps/data-service/src/hono/app.ts` |
-| 3 (`InvariantError` at the wiring sites) | the class exists; the per-site wiring classes remain | #71 |
+| 3 (`InvariantError` at the wiring sites) | built (#71): `getDb()`, `getAuth()`, `createClient`, the `DATABASE_*` check (`missingDatabaseEnvError()`, shared by `config/auth.ts` and the seed script) and `assertCorsConfig` throw it | `packages/data-ops/src/database/setup.ts`, `packages/data-ops/src/auth/server.ts`, `packages/data-ops/src/client/queries.ts`, `apps/data-service/src/hono/middleware/cors.ts` |
 | 8 | not applicable: this template has no server functions | |
 | 9 | built; the `no-then-chains` probe added in #69 | `biome.json`, `scripts/biome-plugins.test.ts` |
 | 10 | this file | `.claude/rules/data-service/hono.md`, `.claude/rules/general.md` |
@@ -66,6 +66,7 @@ Also outside the contract: `GET /health/ready`'s 503 readiness body, and the suc
 - The 409 for a taken email is proven with `@repo/data-ops/client` mocked, not the service, so the test proves the service maps `23505`.
 - `zod` is a direct dependency of data-service (#70): `validation.ts` types its schema parameter with it, its tests build schemas with it, and `@hono/zod-validator` peers on it.
 - Commits are plain `feat` / `refactor`, with no `BREAKING CHANGE:` footer, as tstack-on-cf shipped the same change (2.1.0).
+- One class for every wiring mistake, `InvariantError`, replaces the five per-site classes (#71). The two "not initialized" messages lost the class name that said what was missing, so they name the call to make: `Database not initialized: call initDatabase() first`, `Auth not initialized: call setAuth() first` (owner, 2026-12-16). The other three keep their words. The `DATABASE_*` message keeps one source, `missingDatabaseEnvError()` in `database/setup.ts`. A startup check still throws a typed class, as `no-raw-throw` (point 9) asks; the class is now shared. Review, not a Biome plugin, keeps `extends Error` inside the errors module for now.
 
 ## Alternatives considered
 
