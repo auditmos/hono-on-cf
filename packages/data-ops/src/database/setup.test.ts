@@ -81,3 +81,19 @@ describe("getDb", () => {
 		expect(setup.getDb()).toBe(db);
 	});
 });
+
+// The seed script throws this from a child process, where its test can read only stderr.
+describe("missingDatabaseEnvError", () => {
+	it("returns the InvariantError config/auth.ts and the seed script throw", async () => {
+		const { missingDatabaseEnvError } = await import("./setup");
+		const { InvariantError } = await import("../errors");
+
+		const error = missingDatabaseEnvError();
+
+		expect(error).toBeInstanceOf(InvariantError);
+		expect(error).toMatchObject({
+			name: "InvariantError",
+			message: "Missing required DATABASE_* environment variables",
+		});
+	});
+});
