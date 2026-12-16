@@ -1,3 +1,10 @@
+## [1.14.2](https://github.com/auditmos/hono-on-cf/compare/v1.14.1...v1.14.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **data-service:** route middleware errors through onErrorHandler ([e3647e3](https://github.com/auditmos/hono-on-cf/commit/e3647e3f09a5c491a6e6f02b62a0fd57d97b0cef))
+
 ## [1.14.1](https://github.com/auditmos/hono-on-cf/compare/v1.14.0...v1.14.1) (2026-11-24)
 
 
