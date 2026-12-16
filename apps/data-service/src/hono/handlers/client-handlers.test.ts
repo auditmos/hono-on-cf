@@ -1,6 +1,6 @@
 import { Hono } from "hono";
+import { requestId } from "hono/request-id";
 import { onErrorHandler } from "../middleware/error-handler";
-import { requestId } from "../middleware/request-id";
 
 const mockGetSession = vi.fn();
 const mockGetClients = vi.fn();

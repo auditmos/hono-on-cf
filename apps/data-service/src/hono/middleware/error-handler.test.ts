@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { requestId } from "hono/request-id";
 // workerd's node:fs can't read the repository; Vite inlines the file instead.
 import exampleVars from "../../../.example.vars?raw";
 import { onErrorHandler, SECRET_ENV_KEYS } from "./error-handler";
-import { requestId } from "./request-id";
 
 const makeApp = (throwSomething: () => never) => {
 	const app = new Hono<{ Bindings: Env }>();
