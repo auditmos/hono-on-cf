@@ -193,7 +193,7 @@ The guard makes `setAuth()` safe to call on every Worker constructor invocation 
 
 ```ts
 // apps/data-service/src/hono/app.ts
-App.use("/api/auth/*", rateLimiter({ windowMs: 60_000, maxRequests: 20 }));
+App.use("/api/auth/*", rateLimiter("RATE_LIMIT_AUTH", { windowSeconds: 60 }));
 App.route("/api/auth", auth);
 ```
 
@@ -213,11 +213,11 @@ export const requireAuth = (): MiddlewareHandler => {
     });
 
     if (!session) {
-      return c.json({ error: "Unauthorized" }, 401);
+      throw new HTTPException(401, { message: "Unauthorized" });
     }
 
     if (!session.user.approved) {
-      return c.json({ error: "Account not approved" }, 403);
+      throw new HTTPException(403, { message: "Account not approved" });
     }
 
     c.set("session", session);
@@ -228,6 +228,7 @@ export const requireAuth = (): MiddlewareHandler => {
 
 - 401 = no valid session (missing/expired/invalid token)
 - 403 = valid session but `approved === false` (unapproved account)
+- Both are thrown, so the global `onErrorHandler` writes the body: `{ error, requestId }`. (Changed 2026-12-16: these previously returned `{ error }` directly, without `requestId`.)
 
 After `requireAuth()` runs, `c.get("session")` provides typed `{ session, user }` data.
 
@@ -243,7 +244,7 @@ auth.all("/*", async (c) => {
 
 ```ts
 // apps/data-service/src/hono/app.ts
-App.use("/api/auth/*", rateLimiter({ windowMs: 60_000, maxRequests: 20 }));
+App.use("/api/auth/*", rateLimiter("RATE_LIMIT_AUTH", { windowSeconds: 60 }));
 App.route("/api/auth", auth);
 App.route("/health", health);
 App.route("/clients", clients);

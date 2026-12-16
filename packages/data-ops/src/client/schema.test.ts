@@ -1,6 +1,7 @@
 import {
 	ClientCreateRequestSchema,
 	ClientUpdateRequestSchema,
+	ErrorResponseSchema,
 	IdParamSchema,
 	PaginationRequestSchema,
 } from "./schema";
@@ -117,6 +118,28 @@ describe("IdParamSchema", () => {
 
 	it("rejects missing id", () => {
 		const result = IdParamSchema.safeParse({});
+		expect(result.success).toBe(false);
+	});
+});
+
+// The two error envelopes data-service sends: resultToResponse writes
+// { error, code }, onErrorHandler writes { error, requestId }.
+describe("ErrorResponseSchema", () => {
+	it("reads the message from a service error body", () => {
+		const result = ErrorResponseSchema.safeParse({ error: "Client not found", code: "NOT_FOUND" });
+		expect(result.success && result.data).toEqual({
+			error: "Client not found",
+			code: "NOT_FOUND",
+		});
+	});
+
+	it("reads the message and request id from a thrown error body", () => {
+		const result = ErrorResponseSchema.safeParse({ error: "Unauthorized", requestId: "req-1" });
+		expect(result.success && result.data).toEqual({ error: "Unauthorized", requestId: "req-1" });
+	});
+
+	it("rejects a body without an error message", () => {
+		const result = ErrorResponseSchema.safeParse({ code: "NOT_FOUND" });
 		expect(result.success).toBe(false);
 	});
 });

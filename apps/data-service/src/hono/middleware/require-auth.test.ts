@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { onErrorHandler } from "./error-handler";
+import { requestId } from "./request-id";
 
 const mockGetSession = vi.fn();
 
@@ -10,15 +12,24 @@ vi.mock("@repo/data-ops/auth/server", () => ({
 	}),
 }));
 
+// Wired like app.ts: a short-circuit reaches the caller through onErrorHandler,
+// so the body carries the request's correlation id.
+const makeApp = async () => {
+	const { requireAuth } = await import("./require-auth");
+	const app = new Hono();
+	app.use("*", requestId());
+	app.onError(onErrorHandler);
+	app.use("/*", requireAuth());
+	return app;
+};
+
 describe("requireAuth", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
 
 	it("returns 401 when no Authorization header is present", async () => {
-		const { requireAuth } = await import("./require-auth");
-		const app = new Hono();
-		app.use("/*", requireAuth());
+		const app = await makeApp();
 		app.get("/protected", (c) => c.json({ ok: true }));
 
 		mockGetSession.mockResolvedValueOnce(null);
@@ -28,27 +39,23 @@ describe("requireAuth", () => {
 		expect(res.status).toBe(401);
 	});
 
-	it("returns 401 when token is invalid/unknown", async () => {
-		const { requireAuth } = await import("./require-auth");
-		const app = new Hono();
-		app.use("/*", requireAuth());
+	it("returns 401 with the request id when token is invalid/unknown", async () => {
+		const app = await makeApp();
 		app.get("/protected", (c) => c.json({ ok: true }));
 
 		mockGetSession.mockResolvedValueOnce(null);
 
 		const res = await app.request("/protected", {
-			headers: { Authorization: "Bearer invalid-token" },
+			headers: { Authorization: "Bearer invalid-token", "x-request-id": "req-401" },
 		});
 
 		expect(res.status).toBe(401);
-		const body = await res.json();
-		expect(body).toEqual({ error: "Unauthorized" });
+		expect(await res.json()).toEqual({ error: "Unauthorized", requestId: "req-401" });
+		expect(res.headers.get("x-request-id")).toBe("req-401");
 	});
 
-	it("returns 403 when user is not approved", async () => {
-		const { requireAuth } = await import("./require-auth");
-		const app = new Hono();
-		app.use("/*", requireAuth());
+	it("returns 403 with the request id when user is not approved", async () => {
+		const app = await makeApp();
 		app.get("/protected", (c) => c.json({ ok: true }));
 
 		mockGetSession.mockResolvedValueOnce({
@@ -62,18 +69,15 @@ describe("requireAuth", () => {
 		});
 
 		const res = await app.request("/protected", {
-			headers: { Authorization: "Bearer valid-token" },
+			headers: { Authorization: "Bearer valid-token", "x-request-id": "req-403" },
 		});
 
 		expect(res.status).toBe(403);
-		const body = await res.json();
-		expect(body).toEqual({ error: "Account not approved" });
+		expect(await res.json()).toEqual({ error: "Account not approved", requestId: "req-403" });
 	});
 
 	it("passes through and sets session on context when user is approved", async () => {
-		const { requireAuth } = await import("./require-auth");
-		const app = new Hono();
-		app.use("/*", requireAuth());
+		const app = await makeApp();
 
 		const sessionData = {
 			session: { id: "sess-1", userId: "user-1", token: "tok" },

@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
+import { onErrorHandler } from "./error-handler";
 import { rateLimiter } from "./rate-limiter";
+import { requestId } from "./request-id";
 
 // The dev environment in wrangler.jsonc configures RATE_LIMIT_AUTH at 20 requests
 // per 60s. Every assertion below drives that real binding — there is no stub in
@@ -9,6 +11,8 @@ const AUTH_LIMIT = 20;
 
 const makeApp = () => {
 	const app = new Hono<{ Bindings: Env }>();
+	app.use("*", requestId());
+	app.onError(onErrorHandler);
 	app.use("/*", rateLimiter("RATE_LIMIT_AUTH", { windowSeconds: 60 }));
 	app.get("/test", (c) => c.json({ ok: true }));
 	return app;
@@ -34,10 +38,14 @@ describe("rateLimiter", () => {
 			expect(allowed.status).toBe(200);
 		}
 
-		const res = await req(app, ip);
+		const res = await app.request(
+			"/test",
+			{ headers: { "cf-connecting-ip": ip, "x-request-id": "req-429" } },
+			env,
+		);
 
 		expect(res.status).toBe(429);
-		expect(await res.json()).toEqual({ error: "Too many requests" });
+		expect(await res.json()).toEqual({ error: "Too many requests", requestId: "req-429" });
 	});
 
 	it("gives every unidentifiable caller its own bucket in dev", async () => {

@@ -59,9 +59,11 @@ export const ClientListResponseSchema = z.object({
 	pagination: PaginationMetaSchema,
 });
 
+// Services' errors carry `code`; errors thrown through onErrorHandler carry `requestId`.
 export const ErrorResponseSchema = z.object({
-	message: z.string().optional(),
+	error: z.string(),
 	code: z.string().optional(),
+	requestId: z.string().optional(),
 });
 
 // ============================================

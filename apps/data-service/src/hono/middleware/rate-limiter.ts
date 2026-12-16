@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
+import { HTTPException } from "hono/http-exception";
 
 type RateLimitBindingKey = {
 	[K in keyof Env]: Env[K] extends RateLimit ? K : never;
@@ -37,8 +38,9 @@ export const rateLimiter = (
 		const binding = c.env[bindingKey] as RateLimit;
 		const { success } = await binding.limit({ key: resolveKey(c) });
 		if (!success) {
+			// Set on the context, so the response onErrorHandler writes keeps it.
 			c.header("Retry-After", String(windowSeconds));
-			return c.json({ error: "Too many requests" }, 429);
+			throw new HTTPException(429, { message: "Too many requests" });
 		}
 		return next();
 	};

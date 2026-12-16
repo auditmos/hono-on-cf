@@ -24,4 +24,3 @@ export {
 	PaginationMetaSchema,
 	PaginationRequestSchema,
 } from "./schema";
-export { clients } from "./table";

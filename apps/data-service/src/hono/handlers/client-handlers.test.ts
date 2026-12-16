@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { onErrorHandler } from "../middleware/error-handler";
+import { requestId } from "../middleware/request-id";
 
 const mockGetSession = vi.fn();
 const mockGetClients = vi.fn();
@@ -33,14 +35,22 @@ const UNAPPROVED_SESSION = {
 
 const VALID_UUID = "00000000-0000-0000-0000-000000000001";
 
+// Wired like app.ts, so auth short-circuits are formatted by onErrorHandler.
+const makeApp = async () => {
+	const { default: clients } = await import("./client-handlers");
+	const app = new Hono();
+	app.use("*", requestId());
+	app.onError(onErrorHandler);
+	return app.route("/clients", clients);
+};
+
 describe("client handlers", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
 
 	it("GET / returns 200 without auth", async () => {
-		const { default: clients } = await import("./client-handlers");
-		const app = new Hono().route("/clients", clients);
+		const app = await makeApp();
 
 		mockGetClients.mockResolvedValueOnce({
 			ok: true,
@@ -53,8 +63,7 @@ describe("client handlers", () => {
 	});
 
 	it("GET /:id returns 401 without auth", async () => {
-		const { default: clients } = await import("./client-handlers");
-		const app = new Hono().route("/clients", clients);
+		const app = await makeApp();
 
 		mockGetSession.mockResolvedValueOnce(null);
 
@@ -64,8 +73,7 @@ describe("client handlers", () => {
 	});
 
 	it("POST / returns 401 without auth", async () => {
-		const { default: clients } = await import("./client-handlers");
-		const app = new Hono().route("/clients", clients);
+		const app = await makeApp();
 
 		mockGetSession.mockResolvedValueOnce(null);
 
@@ -75,24 +83,26 @@ describe("client handlers", () => {
 	});
 
 	it("POST / returns 403 with unapproved user", async () => {
-		const { default: clients } = await import("./client-handlers");
-		const app = new Hono().route("/clients", clients);
+		const app = await makeApp();
 
 		mockGetSession.mockResolvedValueOnce(UNAPPROVED_SESSION);
 
 		const res = await app.request("/clients", {
 			method: "POST",
-			headers: { Authorization: "Bearer tok2", "Content-Type": "application/json" },
+			headers: {
+				Authorization: "Bearer tok2",
+				"Content-Type": "application/json",
+				"x-request-id": "req-403",
+			},
 			body: JSON.stringify({ name: "Test", surname: "User", email: "t@example.com" }),
 		});
 
 		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({ error: "Account not approved" });
+		expect(await res.json()).toEqual({ error: "Account not approved", requestId: "req-403" });
 	});
 
 	it("POST / returns 201 with approved user and valid body", async () => {
-		const { default: clients } = await import("./client-handlers");
-		const app = new Hono().route("/clients", clients);
+		const app = await makeApp();
 
 		mockGetSession.mockResolvedValueOnce(APPROVED_SESSION);
 		mockCreateClient.mockResolvedValueOnce({
@@ -110,8 +120,7 @@ describe("client handlers", () => {
 	});
 
 	it("PUT /:id returns 401 without auth", async () => {
-		const { default: clients } = await import("./client-handlers");
-		const app = new Hono().route("/clients", clients);
+		const app = await makeApp();
 
 		mockGetSession.mockResolvedValueOnce(null);
 
@@ -121,8 +130,7 @@ describe("client handlers", () => {
 	});
 
 	it("DELETE /:id returns 401 without auth", async () => {
-		const { default: clients } = await import("./client-handlers");
-		const app = new Hono().route("/clients", clients);
+		const app = await makeApp();
 
 		mockGetSession.mockResolvedValueOnce(null);
 
