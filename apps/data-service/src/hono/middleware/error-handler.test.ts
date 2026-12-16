@@ -1,3 +1,4 @@
+import { AppError } from "@repo/data-ops/errors";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
@@ -301,4 +302,36 @@ describe("onErrorHandler logging", () => {
 			expect(consoleError).not.toHaveBeenCalled();
 		},
 	);
+
+	it("renders an AppError as { error, code, field, requestId } with its status and never logs it", async () => {
+		const app = makeMountedApp(() => {
+			throw new AppError("Email already exists", "CONFLICT", 409, "email");
+		});
+
+		const res = await app.request("/clients/42", { headers: { "x-request-id": "req-409" } });
+
+		expect(res.status).toBe(409);
+		expect(res.headers.get("x-request-id")).toBe("req-409");
+		expect(await res.json()).toEqual({
+			error: "Email already exists",
+			code: "CONFLICT",
+			field: "email",
+			requestId: "req-409",
+		});
+		expect(consoleError).not.toHaveBeenCalled();
+	});
+
+	it("leaves field out of an AppError's body when it has none", async () => {
+		const app = makeMountedApp(() => {
+			throw new AppError("Client not found", "NOT_FOUND", 404);
+		});
+
+		const res = await app.request("/clients/42", { headers: { "x-request-id": "req-404" } });
+
+		expect(res.status).toBe(404);
+		const body = await res.json();
+		expect(body).toEqual({ error: "Client not found", code: "NOT_FOUND", requestId: "req-404" });
+		expect(body).not.toHaveProperty("field");
+		expect(consoleError).not.toHaveBeenCalled();
+	});
 });

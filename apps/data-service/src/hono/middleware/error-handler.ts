@@ -1,3 +1,4 @@
+import { AppError, type ErrorResponse } from "@repo/data-ops/errors";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
@@ -101,12 +102,25 @@ function logUnexpectedFailure(c: Context, err: Error, requestId: string): void {
 }
 
 /**
- * The one place an error body is written. Hono hands `onError` only `Error`
- * instances; anything else thrown propagates past it.
+ * The one place an error body is written. A service's expected failure arrives
+ * as the `AppError` that `unwrap` threw; middleware throws an `AppError` or an
+ * `HTTPException`; anything else is unexpected. Hono hands `onError` only
+ * `Error` instances; anything else thrown propagates past it.
  */
 export async function onErrorHandler(err: Error, c: Context) {
 	const requestId = c.get("requestId") || "unknown";
 	c.header("x-request-id", requestId);
+
+	// An expected failure the API chose to answer with: never logged.
+	if (err instanceof AppError) {
+		const body: ErrorResponse = {
+			error: err.message,
+			code: err.code,
+			...(err.field === undefined ? {} : { field: err.field }),
+			requestId,
+		};
+		return c.json(body, toContentfulStatusCode(err.status));
+	}
 
 	if (err instanceof HTTPException) {
 		// A 4xx is an answer the API chose to give; only a 5xx is a failure.
