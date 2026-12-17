@@ -1,3 +1,13 @@
+## [1.17.2](https://github.com/auditmos/hono-on-cf/compare/v1.17.1...v1.17.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **data-ops:** a failed seed writes one redacted seed_failed line ([655df75](https://github.com/auditmos/hono-on-cf/commit/655df75d1085bb2cbfde994ad51003d9d61c4e76))
+* **data-ops:** the readiness check logs one health_check_failed line ([7647ad5](https://github.com/auditmos/hono-on-cf/commit/7647ad57ee0d17d75297a5e9ae562e2e1a780be1))
+* **data-ops:** the unhandled_error record carries the error's cause ([9c633b4](https://github.com/auditmos/hono-on-cf/commit/9c633b47a0b0b41d1868b7951061b09c456aa8d7))
+* **data-service:** register catchNonError after CORS, so a non-Error 500 carries its headers ([aa1c770](https://github.com/auditmos/hono-on-cf/commit/aa1c770e6c830b3589ffb6b3c833cbd759fdb7ae))
+
 ## [1.17.1](https://github.com/auditmos/hono-on-cf/compare/v1.17.0...v1.17.1) (2026-12-17)
 
 
