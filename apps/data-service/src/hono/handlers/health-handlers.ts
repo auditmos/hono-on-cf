@@ -14,7 +14,7 @@ health.get("/live", (c) => {
 });
 
 health.get("/ready", rateLimiter("RATE_LIMIT_HEALTH", { windowSeconds: 60 }), async (c) => {
-	const dbStatus = await checkDatabase();
+	const dbStatus = await checkDatabase(c.env);
 	const response: ReadinessResponse = {
 		status: dbStatus === "connected" ? "ok" : "degraded",
 		env: c.env.CLOUDFLARE_ENV,

@@ -6,7 +6,7 @@ data-service's errors follow the contract shared with tstack-on-cf, saas-on-cf a
 
 | Layer | Pattern | Location |
 |---|---|---|
-| Errors module | `ErrorCode`, `AppError`, `InvariantError`, `Result<T>`, `unwrap`, `isUniqueViolation`, `ErrorResponseSchema`, `logUnhandledError`, `SECRET_ENV_KEYS`, `logAuthEvent` | `@repo/data-ops/errors` (`packages/data-ops/src/errors.ts`) |
+| Errors module | `ErrorCode`, `AppError`, `InvariantError`, `Result<T>`, `unwrap`, `isUniqueViolation`, `ErrorResponseSchema`, `logUnhandledError`, `redactedErrorMessage`, `SECRET_ENV_KEYS`, `logAuthEvent` | `@repo/data-ops/errors` (`packages/data-ops/src/errors.ts`) |
 | Queries | Return rows or throw; Drizzle wraps a pg error in `DrizzleQueryError`, the pg code in `error.cause.code` | data-ops domain folders |
 | Services | Return `Result<T>` for a failure the caller should expect, never throw it; let anything else propagate | `apps/data-service/src/hono/services/` |
 | Handlers | `validate(target, schema)`, then `c.json(unwrap(await service.x()), status)` | `apps/data-service/src/hono/handlers/` |
@@ -32,7 +32,7 @@ data-service's errors follow the contract shared with tstack-on-cf, saas-on-cf a
 ## What Is Logged
 
 - `onErrorHandler` logs an `HTTPException` of 500 or more and anything that is neither an `AppError` nor an `HTTPException`, `InvariantError` included. Never an `AppError`, whatever its status, a 5xx included; never a 4xx `HTTPException`
-- One record per error, written by `logUnhandledError`: `console.error(JSON.stringify({ message: "unhandled_error", requestId, method, route, error: { name, message, stack } }))`. Never log an error another way (`console.error(err)`, a catch that logs and rethrows): let it propagate. The readiness check's own line (`packages/data-ops/src/health/queries.ts`) predates this rule and is not redacted; don't copy it
+- One record per error, written by `logUnhandledError`: `console.error(JSON.stringify({ message: "unhandled_error", requestId, method, route, error: { name, message, stack } }))`. Never log an error another way (`console.error(err)`, a catch that logs and rethrows): let it propagate. The readiness check's own line (`checkDatabase(env)` in `packages/data-ops/src/health/queries.ts`) is the one other error log: its message and its cause's go through `redactedErrorMessage(error, env)`, the record's redaction (a wrong password's message names `DATABASE_USERNAME`)
 - `route` is `routePath(c, -1)` from `hono/route`: the matched endpoint's pattern (`/clients/:id`) even when a `*` middleware threw, never the URL
 - `error.name` is the error's own non-empty `name` unless it is `"Error"`; else its constructor's name (`HTTPException`); else `"Error"`. A thrown non-`Error` logs `{ name: "NonError", message }`. `stack` only when it is a non-empty string
 - Redacted in `name`, `message` and `stack`: each `SECRET_ENV_KEYS` value of 8+ characters, as written and percent-encoded, overlapping matches merged into one `[redacted]`; and a failed Drizzle query's parameters (after `\nparams: `), the SQL kept. `SECRET_ENV_KEYS` equals the keys of `apps/data-service/.example.vars`, the `DATABASE_*` three among them: a new secret goes in both, or `error-handler.test.ts` fails

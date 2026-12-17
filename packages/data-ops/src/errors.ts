@@ -283,6 +283,15 @@ function redactLogged(text: string, secrets: string[]): string {
 }
 
 /**
+ * The message {@link logUnhandledError} would record for `error`, redacted the
+ * same way, for another log line that may carry a driver's message (the
+ * readiness check), as tstack-on-cf exports it. Never throws.
+ */
+export function redactedErrorMessage(error: unknown, env: unknown): string {
+	return describeError(error, secretValues(env)).message;
+}
+
+/**
  * The one log record of an unexpected error (#66, point 6), written as a JSON
  * string, the same function saas-on-cf exports. `onError` catches the error, so
  * the Worker never records it: this line is the only trace an incident leaves.
