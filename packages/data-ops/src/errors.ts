@@ -90,9 +90,8 @@ const MIN_REDACTABLE_LENGTH = 8;
 
 /**
  * Each secret value as written and percent-encoded, the form `initDatabase`
- * puts the username and password into the connection string in. Longest
- * first, so a secret that contains another is replaced whole. The length bound
- * is on the value as written.
+ * puts the username and password into the connection string in. The length
+ * bound is on the value as written.
  */
 function secretValues(env: unknown): string[] {
 	if (typeof env !== "object" || env === null) return [];
@@ -104,7 +103,7 @@ function secretValues(env: unknown): string[] {
 			found.push(value, ...encodedForm(value));
 		}
 	}
-	return found.sort((a, b) => b.length - a.length);
+	return found;
 }
 
 /** `encodeURIComponent(value)` where it differs; none for a lone surrogate, which has no encoded form. */
@@ -117,10 +116,41 @@ function encodedForm(value: string): string[] {
 	}
 }
 
+interface Span {
+	start: number;
+	end: number;
+}
+
+/**
+ * Every character that belongs to a literal occurrence of a secret is redacted.
+ * Occurrences are found on the original text, overlapping ones of one value
+ * included: replacing one secret at a time would leave the tail of a second
+ * that overlaps it. Spans that share a character become one `[redacted]`;
+ * those that only touch stay separate.
+ */
 function redact(text: string, secrets: string[]): string {
-	let out = text;
-	for (const secret of secrets) out = out.replaceAll(secret, "[redacted]");
-	return out;
+	const spans: Span[] = [];
+	for (const secret of secrets) {
+		for (let at = text.indexOf(secret); at !== -1; at = text.indexOf(secret, at + 1)) {
+			spans.push({ start: at, end: at + secret.length });
+		}
+	}
+	spans.sort((a, b) => a.start - b.start);
+
+	const merged: Span[] = [];
+	for (const span of spans) {
+		const last = merged.at(-1);
+		if (last && span.start < last.end) last.end = Math.max(last.end, span.end);
+		else merged.push({ ...span });
+	}
+
+	let out = "";
+	let from = 0;
+	for (const { start, end } of merged) {
+		out += `${text.slice(from, start)}[redacted]`;
+		from = end;
+	}
+	return out + text.slice(from);
 }
 
 /**
