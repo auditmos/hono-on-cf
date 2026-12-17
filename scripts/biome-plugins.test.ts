@@ -108,6 +108,12 @@ describe("no-raw-throw plugin", () => {
 		`throw new URIError("x");`,
 		`throw new AggregateError([err], "x");`,
 		`throw TypeError("x");`,
+		// (2026-12-17, A9) The class reached through globalThis, self or window.
+		`throw new globalThis.Error("b");`,
+		`throw globalThis.TypeError("c");`,
+		"throw new self.RangeError();",
+		"throw new globalThis.Error;",
+		`throw new window.AggregateError([], "x");`,
 	])("reports %s in data-service source", (statement) => {
 		expect(probeIn("apps/data-service/src", throwing(statement))).toEqual([RAW_THROW_MESSAGE]);
 	});
@@ -124,6 +130,8 @@ describe("no-raw-throw plugin", () => {
 		`throw new HTTPException(429, { res: new Response() });`,
 		"throw err;",
 		"throw missingDatabaseEnvError();",
+		`throw new foo.Error("x");`,
+		`throw new globalThis.Other("x");`,
 	])("leaves %s alone", (statement) => {
 		expect(probeIn("apps/data-service/src", throwing(statement))).toEqual([]);
 	});
@@ -160,6 +168,12 @@ describe("no-error-subclass plugin", () => {
 		"export default abstract class Probe extends Error {}",
 		"export default abstract class extends Error {}",
 		`export class Probe extends Error {\n\tconstructor() {\n\t\tsuper("x");\n\t\tthis.name = "Probe";\n\t}\n}`,
+		// (2026-12-17, A9) The same qualified forms count.
+		"class Probe extends globalThis.Error {}",
+		"class Probe extends self.TypeError {}",
+		"export abstract class Probe<T> extends globalThis.Error {\n\tvalue?: T;\n}",
+		"export const Probe = class extends self.Error {};",
+		"export const Probe = class extends globalThis.AppError {};",
 	])("reports %s in data-service source", (declaration) => {
 		expect(probeIn("apps/data-service/src", `${declaration}\n`)).toEqual([ERROR_SUBCLASS_MESSAGE]);
 	});
@@ -175,6 +189,7 @@ describe("no-error-subclass plugin", () => {
 		"export class Probe {}",
 		"export class Probe extends Map<string, string> {}",
 		"export class Probe extends ProbeBase {}",
+		"export class Probe extends ns.Error {}",
 		// Type-level `extends` is no class.
 		"export function probe<T extends Error>(e: T): T {\n\treturn e;\n}",
 		"export type Probe<T> = T extends Error ? true : false;",
@@ -224,10 +239,11 @@ describe("noConsole", () => {
 });
 
 describe("no-middleware-json-response plugin", () => {
+	// A middleware is a function of two parameters, the context first.
 	it("tells middleware to throw an AppError or HTTPException", () => {
 		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
 
-export const probe: MiddlewareHandler = async (c) => c.json({ error: "Unauthorized" }, 401);
+export const probe: MiddlewareHandler = async (c, next) => c.json({ error: "Unauthorized" }, 401);
 `);
 		expect(messages).toEqual([MIDDLEWARE_JSON_MESSAGE]);
 	});
@@ -253,9 +269,91 @@ export const probe: MiddlewareHandler = async (c, next) => {
 	])("rejects middleware that answers with %s", (call) => {
 		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
 
-export const probe: MiddlewareHandler = async (c) => ${call};
+export const probe: MiddlewareHandler = async (c, next) => ${call};
 `);
 		expect(messages).toEqual([MIDDLEWARE_JSON_MESSAGE]);
+	});
+
+	// (2026-12-17, A9) Whatever the context is named, in each form a middleware takes.
+	it.each([
+		["ctx.json(...) in async (ctx, next) =>", `async (ctx, next) => ctx.json({ error: "x" }, 401)`],
+		[
+			"context.text(...) in async function d(context: Context, next: Next)",
+			`async function d(context: Context, next: Next) {\n\treturn context.text("x", 401);\n}`,
+		],
+		[
+			"c.json(...) in async (c: Context, next: Next) =>",
+			`async (c: Context, next: Next) => c.json({ error: "x" }, 401)`,
+		],
+		["c.body(...) in (c, next) =>", "(c, next) => c.body(null, 401)"],
+		[
+			"c.html(...) in function d(c, next)",
+			`function d(c: Context, next: Next) {\n\treturn c.html("x", 401);\n}`,
+		],
+	])("rejects %s", (_form, middleware) => {
+		const messages = probeMiddleware(`import type { Context, Next } from "hono";
+
+export const probe = ${middleware};
+`);
+		expect(messages).toEqual([MIDDLEWARE_JSON_MESSAGE]);
+	});
+
+	// (2026-12-17, A9) A Response a middleware returns itself bypasses onErrorHandler too.
+	it.each([
+		`new Response("Unauthorized", { status: 401 })`,
+		"new Response",
+		`Response.json({ error: "Unauthorized" }, { status: 401 })`,
+	])("rejects middleware that returns %s", (response) => {
+		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
+
+export const probe: MiddlewareHandler = async (c, next) => {
+	if (c.req.header("x-block")) return ${response};
+	await next();
+};
+`);
+		expect(messages).toEqual([MIDDLEWARE_JSON_MESSAGE]);
+	});
+
+	it.each([
+		[
+			"ctx.req.json()",
+			`async (ctx: Context, next: Next) => {\n\tctx.set("body", await ctx.req.json());\n\tawait next();\n}`,
+		],
+		[
+			"r.json() on a fetched response",
+			`async (c: Context, next: Next) => {\n\tconst r = await fetch("https://example.com");\n\tc.set("body", await r.json());\n\tawait next();\n}`,
+		],
+		[
+			"c.header(...) and c.res.headers.set(...)",
+			`async (c: Context, next: Next) => {\n\tc.header("X-Probe", "1");\n\tawait next();\n\tc.res.headers.set("X-Probe-After", "1");\n}`,
+		],
+		[
+			"a one-parameter helper that returns Response.json(...)",
+			`(seconds: number): Response =>\n\tResponse.json({ error: "x" }, { status: 429, headers: { "Retry-After": String(seconds) } })`,
+		],
+	])("allows %s", (_form, code) => {
+		const messages = probeMiddleware(`import type { Context, Next } from "hono";
+
+export const probe = ${code};
+`);
+		expect(messages).toEqual([]);
+	});
+
+	// rate-limiter.ts's factory takes two parameters too; its 429 is an HTTPException's res.
+	it("allows an HTTPException's res built inside a two-parameter factory", () => {
+		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
+import { HTTPException } from "hono/http-exception";
+
+export const probe = (key: string, { seconds }: { seconds: number }): MiddlewareHandler => {
+	return async (c, next) => {
+		if (c.req.header(key)) {
+			throw new HTTPException(429, { res: Response.json({ retryAfter: seconds }, { status: 429 }) });
+		}
+		await next();
+	};
+};
+`);
+		expect(messages).toEqual([]);
 	});
 
 	// rate-limiter.ts's shape: the 429 is a prepared response that onErrorHandler renders.
