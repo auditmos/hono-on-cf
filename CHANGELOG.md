@@ -1,3 +1,10 @@
+## [1.15.1](https://github.com/auditmos/hono-on-cf/compare/v1.15.0...v1.15.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **lint:** [@ts-ignore](https://github.com/ts-ignore) fails lint, noTsIgnore is an error ([#72](https://github.com/auditmos/hono-on-cf/issues/72)) ([45d8b12](https://github.com/auditmos/hono-on-cf/commit/45d8b12dd0d8eb59ac661c0f1cf74bdb07ca343d))
+
 # [1.15.0](https://github.com/auditmos/hono-on-cf/compare/v1.14.2...v1.15.0) (2026-12-16)
 
 
