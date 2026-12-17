@@ -30,7 +30,7 @@ See the `hono.md` rule for the handler/service split, `Result`/`AppError` and ev
 2. `onError` - global error handler
 3. `notFound` - throws `HTTPException(404)`, so a request no route matches (a wrong method on a known path too) answers 404 `{ error: "Not Found", code: "NOT_FOUND", requestId }`; `/api/auth/*` never reaches it
 4. `cors` - CORS headers
-5. `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*`
+5. `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*`: a throttled request answers 429 `{ error: "Too many requests", code: "RATE_LIMITED", retryAfter, requestId }` with `Retry-After`, both the limiter's `windowSeconds`
 6. Route-specific, in this order: `rateLimiter`, `requireAuth()`, `validate` (`src/hono/validation.ts`: `zValidator` with a hook that throws, so a schema failure answers 400 `{ error, code: "VALIDATION", field?, requestId }` with the first issue)
 
 ## Endpoints

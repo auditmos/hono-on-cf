@@ -197,7 +197,7 @@ App.use("/api/auth/*", rateLimiter("RATE_LIMIT_AUTH", { windowSeconds: 60 }));
 App.route("/api/auth", auth);
 ```
 
-The rate limiter runs before the auth handler. Exceeded requests return `429 Too Many Requests`.
+The rate limiter runs before the auth handler. Exceeded requests return `429 Too Many Requests` with the body `{ error: "Too many requests", code: "RATE_LIMITED", retryAfter: 60, requestId }` and the header `Retry-After: 60` (2026-12-17; `docs/decisions/error-handling.md`).
 
 ### Auth Middleware (require-auth.ts)
 
