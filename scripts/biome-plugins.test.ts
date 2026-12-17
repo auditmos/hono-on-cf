@@ -239,11 +239,24 @@ describe("noConsole", () => {
 });
 
 describe("no-middleware-json-response plugin", () => {
-	// A middleware is a function of two parameters, the context first.
-	it("tells middleware to throw an AppError or HTTPException", () => {
-		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
+	it.each(["async (c) =>", "async (c, next) =>"])(
+		"tells middleware to throw an AppError or HTTPException (%s), once",
+		(head) => {
+			const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
 
-export const probe: MiddlewareHandler = async (c, next) => c.json({ error: "Unauthorized" }, 401);
+export const probe: MiddlewareHandler = ${head} c.json({ error: "Unauthorized" }, 401);
+`);
+			expect(messages).toEqual([MIDDLEWARE_JSON_MESSAGE]);
+		},
+	);
+
+	// A context named c is reported in any function: a helper a middleware calls answers too.
+	it("rejects a one-parameter helper that answers through c", () => {
+		const messages = probeMiddleware(`import type { Context } from "hono";
+
+export const deny = (c: Context) => {
+	return c.text("Unauthorized", 401);
+};
 `);
 		expect(messages).toEqual([MIDDLEWARE_JSON_MESSAGE]);
 	});
@@ -261,15 +274,20 @@ export const probe: MiddlewareHandler = async (c, next) => {
 		for (const message of messages) expect(message).toMatch(/HTTPException/);
 	});
 
-	it.each([
-		`c.text("Unauthorized", 401)`,
-		"c.body(null, 401)",
-		`c.html("<p>Unauthorized</p>", 401)`,
-		"c.newResponse(null, 401)",
-	])("rejects middleware that answers with %s", (call) => {
+	it.each(
+		[
+			`c.text("Unauthorized", 401)`,
+			"c.body(null, 401)",
+			`c.html("<p>Unauthorized</p>", 401)`,
+			"c.newResponse(null, 401)",
+		].flatMap((call) => [
+			["async (c) =>", call],
+			["async (c, next) =>", call],
+		]),
+	)("rejects middleware %s %s", (head, call) => {
 		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
 
-export const probe: MiddlewareHandler = async (c, next) => ${call};
+export const probe: MiddlewareHandler = ${head} ${call};
 `);
 		expect(messages).toEqual([MIDDLEWARE_JSON_MESSAGE]);
 	});
