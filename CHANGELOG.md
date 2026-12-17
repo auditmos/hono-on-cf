@@ -1,3 +1,16 @@
+# [1.17.0](https://github.com/auditmos/hono-on-cf/compare/v1.16.0...v1.17.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* **data-ops:** no Better Auth log line carries a failed query's parameters ([1c62fc9](https://github.com/auditmos/hono-on-cf/commit/1c62fc9464e17652412aa22596f2b8360d31b2d9))
+* **data-service:** a prepared response's headers follow tstack-on-cf's rule ([c8e8a77](https://github.com/auditmos/hono-on-cf/commit/c8e8a7749f84c3269b4b519f64eb393767795bfc))
+
+
+### Features
+
+* **data-service:** a throttled request's body carries retryAfter ([8bcfb35](https://github.com/auditmos/hono-on-cf/commit/8bcfb35d19018be83a6592000715788a7d7dd1bc))
+
 # [1.16.0](https://github.com/auditmos/hono-on-cf/compare/v1.15.1...v1.16.0) (2026-12-17)
 
 
