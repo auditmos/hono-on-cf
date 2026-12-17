@@ -84,6 +84,7 @@ Request with Authorization: Bearer <token>
 Hono middleware chain
   |-- requestId
   |-- onError
+  |-- notFound    --> throws HTTPException(404): JSON 404 NOT_FOUND (2026-12-17)
   |-- cors
   |-- /api/auth/* --> rateLimiter (20 req/min per IP)
   |-- /api/auth/* --> Better Auth handler (sign-up, sign-in, sign-out, get-session)
@@ -170,6 +171,8 @@ export const createBetterAuth = (config: {
 No schema changes needed for the bearer plugin.
 
 ### Init Guard in setAuth
+
+> **Note (#71):** `getAuth()` now throws `InvariantError("Auth not initialized: call setAuth() first")` from `@repo/data-ops/errors`; `throw new Error(...)` fails lint (`no-raw-throw`). The sample below is kept as written.
 
 ```ts
 // packages/data-ops/src/auth/server.ts

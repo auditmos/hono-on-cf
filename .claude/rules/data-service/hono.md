@@ -13,7 +13,7 @@ paths:
 
 ## Middleware Chain
 
-Global, in `app.ts`: Hono's built-in `requestId()` from `hono/request-id` → `App.onError(onErrorHandler)` → `App.notFound`, which throws `HTTPException(404)` → CORS → `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*` only. Everything else is per route, in this order: rate limit, `requireAuth()`, `validate`.
+Global, in `app.ts`: Hono's built-in `requestId()` from `hono/request-id` → `App.onError(onErrorHandler)` → `App.notFound`, which throws `HTTPException(404)` → CORS → `rateLimiter("RATE_LIMIT_AUTH", { windowSeconds: 60 })` on `/api/auth/*` only. Everything else is per route, in this order: rate limit, `requireAuth()`, `validate`.
 
 The request id: a caller's `X-Request-Id` is kept when it is ≤ 255 characters of `[A-Za-z0-9_=-]`, else the `cf-ray` header (the `generator` passed in `app.ts`), else a fresh UUID. The built-in sets the `X-Request-Id` response header before the route runs; `onErrorHandler` puts the same id in error bodies and the `unhandled_error` log record. Don't write a request-id middleware of your own; a test that builds its own small app uses the built-in with no options.
 
@@ -26,7 +26,7 @@ clients.post("/", requireAuth(), validate("json", ClientCreateRequestSchema), ha
 
 - Handlers are thin: validate, call one service, answer `c.json(unwrap(await service.x()), status)`. `unwrap` returns the data or throws the failed result's `AppError`, so a handler never writes error JSON
 - Services hold the business logic and data-ops calls, and return `Result<T>` for failures their caller should expect: `{ ok: false, error: new AppError(message, code, status, field?) }`. They never throw those; anything unexpected propagates
-- `AppError`, `Result`, `unwrap`, `ErrorCode` and `isUniqueViolation` are imported only from `@repo/data-ops/errors`. The contract and this template's adaptation: `docs/decisions/error-handling.md`
+- `AppError`, `Result`, `unwrap`, `ErrorCode` and `isUniqueViolation` are imported only from `@repo/data-ops/errors`. The contract and this template's adaptation: `docs/decisions/error-handling.md`; the rules across both packages: `.claude/rules/error-handling.md`
 
 ## Request Validation
 
@@ -47,7 +47,7 @@ clients.get("/:id", requireAuth(), validate("param", IdParamSchema), async (c) =
 
 | Source | How | Body |
 |---|---|---|
-| Service failure | return `{ ok: false, error: new AppError(…) }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status; never logged |
+| Service failure | return `{ ok: false, error: new AppError(…) }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status, `field` present whenever it is a string (`""` included); never logged, whatever its status |
 | Middleware short-circuit, auth | `throw new AppError("Unauthorized", "UNAUTHORIZED", 401)` / `AppError("Account not approved", "NOT_APPROVED", 403)` | as above |
 | Middleware short-circuit, rate limit | `throw new HTTPException(429, { res })` from `hono/http-exception`, `res` a prepared JSON response `{ error: "Too many requests", code: "RATE_LIMITED", retryAfter }` with `Retry-After`, both `windowSeconds` (saas-on-cf's shape) | 429 `{ error: "Too many requests", code: "RATE_LIMITED", retryAfter, requestId }`, `retryAfter` a number, with `Retry-After` |
 | Any `HTTPException` | thrown | `code` from its status: 400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`. `error` is the prepared JSON body's non-empty string `error`, else the non-empty message, else the prepared body's text when it is not JSON (`bearerAuth`'s `Unauthorized`), else the status text (`Bad Request`, `Unauthorized`, `Forbidden`, `Not Found`, `Conflict`, `Too Many Requests`, any other 4xx `Request failed`, any 5xx `Internal server error`). Built from a prepared JSON response, its body's own `code` wins, its other fields are kept (`field` only as a string), and its headers are written on the context, as in tstack-on-cf: never `X-Request-Id` nor a header of the old body (`Content-Type`, `Content-Length`, `Content-Encoding`, `Content-Language`, `Content-Location`, `Content-Disposition`, `Content-Range`, `Transfer-Encoding`, `ETag`, `Last-Modified`), each `Set-Cookie` appended beside the context's, `Vary` merged with the context's (each value once, compared case-insensitively, first spelling and order kept), and any other name replacing the context's value (not passed to `c.json`: behind CORS, Hono's `c.res` setter would put the context's back); `requestId` is always the request's |
@@ -56,7 +56,7 @@ clients.get("/:id", requireAuth(), validate("param", IdParamSchema), async (c) =
 | Anything unexpected | let it propagate | 500 `{ error: "Internal server error", code: "INTERNAL", requestId }`, and one `unhandled_error` log record, written by `logUnhandledError` from `@repo/data-ops/errors`: `route` is the endpoint's pattern (`routePath(c, -1)`, so a throwing `*` middleware logs `/clients/:id`), and secret values (as written and percent-encoded) and a failed query's parameters are `[redacted]`. `err.message` never reaches the client |
 
 - Never `return c.json(...)` an error from middleware or a handler: it skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` in `apps/data-service/src/hono/middleware/` except `error-handler.ts`. Headers set with `c.header()` before the throw are kept, unless a prepared response's header of the same name replaces them (its `Set-Cookie` adds, its `Vary` merges)
-- An `HTTPException` of 5xx is logged like an unexpected error; a 4xx and an `AppError` are never logged
+- An `HTTPException` of 5xx is logged like an unexpected error; a 4xx `HTTPException` is not, and an `AppError` never is, whatever its status (a 5xx included)
 - Don't add an `ApiError` class: no frontend calls this API, and `AppError`, `HTTPException` and `Result<T>` cover every request
 - A check that runs at Worker startup, outside any request (e.g. `assertCorsConfig`), throws `InvariantError(message)` from `@repo/data-ops/errors`: there is no Hono context, a wiring mistake is no `AppError`, and the `no-raw-throw` Biome plugin bans `throw new Error(...)`. Don't add an error class of your own; only `@repo/data-ops/errors` extends `Error`
 - `ErrorResponseSchema` in `@repo/data-ops/errors` describes every error body — change it with them

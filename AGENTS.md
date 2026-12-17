@@ -58,6 +58,7 @@ Deploys run in CI (`.github/workflows/deploy.yml`), never from a local command �
 
 Cross-cutting rules in `.claude/rules/` (always loaded unless a path scope is noted):
 - [General TypeScript & Cloudflare](.claude/rules/general.md) — what lint enforces, types, errors, naming, bug-fix workflow
+- [Error Handling](.claude/rules/error-handling.md) — the error contract across both packages: classes, the one renderer, what is logged and redacted
 - [Deep Modules](.claude/rules/deep-modules.md) — module boundaries, where new files belong
 - [Atomic Imports](.claude/rules/atomic-imports.md) — add a symbol in the same edit as its first use, to survive the lint auto-fix
 - [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md) — hostname separation, custom domains, SSL/TLS, CI deploys; loads with `wrangler.jsonc`, workflows and deploy scripts

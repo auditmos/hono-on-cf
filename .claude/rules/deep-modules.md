@@ -32,7 +32,7 @@ Don't export `table.ts` internals. If a consumer needs a column type, expose it 
 
 One handler file + one service file per domain is fine. Don't split further unless a service exceeds 500 lines — then split by subdomain, not by function count.
 
-- Handlers: thin — parse request, call service, map `Result<T>` to response
+- Handlers: thin — validate the request, call the service, `unwrap` its `Result<T>`; a failure is thrown to `onErrorHandler`, never mapped to a response in the handler
 - Services: deep — all business logic, validation, data-ops calls
 
 ## Testing at the Boundary

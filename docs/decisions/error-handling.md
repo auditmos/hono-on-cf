@@ -8,15 +8,15 @@ hono-on-cf follows the error contract shared by the four Cloudflare templates (t
 
 ### The contract
 
-1. **One error body.** Every error an API route answers is JSON `{ error, code, field?, requestId }`: `error` is safe to show a user, clients branch on `code` and never on `error`, `field` is the dot path of the input at fault, and `requestId` equals the `X-Request-Id` header and the log record's id. Other fields appear only when an `HTTPException` was built from a prepared JSON response (a 429's `retryAfter`).
+1. **One error body.** Every error an API route answers is JSON `{ error, code, field?, requestId }`: `error` is safe to show a user, clients branch on `code` and never on `error`, `field` is the dot path of the input at fault, and `requestId` equals the `X-Request-Id` header and the log record's id. Other fields appear only when an `HTTPException` was built from a prepared JSON response (a 429's `retryAfter`). `field` is present whenever it is a string, `""` included, for an `AppError` and an `HTTPException` alike, and an unknown route or a wrong method answers 404 `NOT_FOUND` in this body (2026-12-17).
 2. **Codes.** `VALIDATION` 400, `UNAUTHORIZED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `CONFLICT` 409, `RATE_LIMITED` 429, `BAD_REQUEST` any other 4xx, `INTERNAL` 5xx. A template may add domain codes; it never renames a core code. An `HTTPException` gets its code from its status unless its prepared JSON body carries one.
 3. **Error classes** in one errors module: `AppError(message, code, status, field?)` for expected failures; `InvariantError(message)` for wiring mistakes, which is not an `AppError` and becomes a logged, generic 500; `Result<T>` and `unwrap`; `isUniqueViolation` (Postgres `23505` from `error.cause.code`); where a frontend calls the API, `ApiError` and `toApiError`.
 4. **One renderer.** Services return `Result<T>` for failures their caller should expect. Handlers `unwrap`. Middleware throws (`AppError` or `HTTPException`). Exactly one function writes error bodies.
 5. **Validation** answers 400 `VALIDATION` with the first issue's message and its path as `field`.
-6. **Unexpected errors** are logged once as `console.error(JSON.stringify({ message: "unhandled_error", requestId, method, route, error: { name, message, stack } }))`, with `route` the matched pattern and secret env values (8+ characters) replaced by `[redacted]`. The answer is 500 `{ error: "Internal server error", code: "INTERNAL", requestId }`; `err.message` never reaches a response. An `HTTPException` with status ≥ 500 is logged the same way; a 4xx is not.
+6. **Unexpected errors** are logged once as `console.error(JSON.stringify({ message: "unhandled_error", requestId, method, route, error: { name, message, stack } }))`, with `route` the matched pattern and secret env values (8+ characters) replaced by `[redacted]`. The answer is 500 `{ error: "Internal server error", code: "INTERNAL", requestId }`; `err.message` never reaches a response. An `HTTPException` with status ≥ 500 is logged the same way; a 4xx is not, and an `AppError` never is, whatever its status (2026-12-17). The record's `route`, `name`, `stack` and redaction rules (2026-12-17) are under Decisions below.
 7. **Request id** runs first: a caller's `X-Request-Id` is kept when it is ≤ 255 characters of `[A-Za-z0-9_=-]`, else `cf-ray`, else a random UUID.
 8. **Server functions** (TanStack Start) have one boundary that lets an `AppError` through and logs and replaces anything else.
-9. **Lint** plugins enforce `no-raw-throw`, `no-then-chains` and `no-middleware-json-response`, and a test proves each reports.
+9. **Lint** plugins enforce `no-raw-throw` (app source, tests exempt), `no-then-chains` (everywhere) and `no-middleware-json-response` (`middleware/` except `error-handler.ts`), and a test proves each reports.
 10. **Record**: this file, and `.claude/rules/` agree with it.
 
 ### Where this template stands
@@ -31,7 +31,7 @@ hono-on-cf follows the error contract shared by the four Cloudflare templates (t
 | 3 (`InvariantError` at the wiring sites) | built (#71): `getDb()`, `getAuth()`, `createClient`, the `DATABASE_*` check (`missingDatabaseEnvError()`, shared by `config/auth.ts` and the seed script) and `assertCorsConfig` throw it | `packages/data-ops/src/database/setup.ts`, `packages/data-ops/src/auth/server.ts`, `packages/data-ops/src/client/queries.ts`, `apps/data-service/src/hono/middleware/cors.ts` |
 | 8 | not applicable: this template has no server functions | |
 | 9 | built; the `no-then-chains` probe added in #69 | `biome.json`, `scripts/biome-plugins.test.ts` |
-| 10 | this file | `.claude/rules/data-service/hono.md`, `.claude/rules/general.md` |
+| 10 | this file; the rules agree with it (2026-12-17: `error-handling.md` added, always loaded, for the parts that span both packages) | `.claude/rules/error-handling.md`, `.claude/rules/data-service/hono.md`, `.claude/rules/general.md` |
 
 ## Context
 

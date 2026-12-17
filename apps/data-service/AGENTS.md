@@ -23,14 +23,14 @@ src/
 
 ## Patterns
 
-See the `hono.md` rule for the handler/service split, `Result`/`AppError` and every error response shape.
+See the `hono.md` rule for the handler/service split, `Result`/`AppError` and every error response shape, and the `error-handling.md` rule for what is logged and redacted.
 
 **Middleware order** (in app.ts):
 1. `requestId()` - Hono's built-in from `hono/request-id`: keeps the caller's `X-Request-Id` when it is ≤ 255 characters of `[A-Za-z0-9_=-]`, else `cf-ray`, else a UUID
 2. `onError` - global error handler
 3. `notFound` - throws `HTTPException(404)`, so a request no route matches (a wrong method on a known path too) answers 404 `{ error: "Not Found", code: "NOT_FOUND", requestId }`; `/api/auth/*` never reaches it
 4. `cors` - CORS headers
-5. `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*`: a throttled request answers 429 `{ error: "Too many requests", code: "RATE_LIMITED", retryAfter, requestId }` with `Retry-After`, both the limiter's `windowSeconds`
+5. `rateLimiter("RATE_LIMIT_AUTH", { windowSeconds: 60 })` on `/api/auth/*`: a throttled request answers 429 `{ error: "Too many requests", code: "RATE_LIMITED", retryAfter, requestId }` with `Retry-After`, both the limiter's `windowSeconds`
 6. Route-specific, in this order: `rateLimiter`, `requireAuth()`, `validate` (`src/hono/validation.ts`: `zValidator` with a hook that throws, so a schema failure answers 400 `{ error, code: "VALIDATION", field?, requestId }` with the first issue)
 
 ## Endpoints
@@ -95,6 +95,8 @@ Split by sensitivity, not by convenience.
 - `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` - Better Auth config
 
 `sync-secrets.sh` pushes the whole file in one `wrangler secret bulk` call and refuses any key that belongs in versioned config.
+
+The error log redacts the values of `SECRET_ENV_KEYS` (`packages/data-ops/src/errors.ts`), which must equal the keys of `.example.vars`: a new secret goes in both, or `src/hono/middleware/error-handler.test.ts` fails.
 
 After editing `env.<name>.vars`, run `pnpm run cf-typegen`. Wrangler types the dev environment's vars as literals, which `service-bindings.d.ts` widens back to `string` — the same code runs in every environment.
 
