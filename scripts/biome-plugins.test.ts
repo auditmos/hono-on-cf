@@ -54,15 +54,25 @@ const NO_TS_IGNORE = "lint/suspicious/noTsIgnore";
 
 // One row per place where biome.json overrides rules, so an override that re-allows @ts-ignore fails here.
 describe("noTsIgnore", () => {
-	it.each([["// @ts-ignore", "apps/data-service/src", ".ts"]])(
-		"fails lint on %s in %s/*%s",
-		(comment, dir, suffix) => {
-			const diagnostics = probeDiagnostics(dir, `${comment}\nexport const probe = 1;\n`, suffix);
-			expect(diagnostics.map(({ category, severity }) => ({ category, severity }))).toEqual([
-				{ category: NO_TS_IGNORE, severity: "error" },
-			]);
-		},
-	);
+	it.each([
+		["// @ts-ignore", "apps/data-service/src", ".ts"],
+		["/* @ts-ignore */", "apps/data-service/src", ".ts"],
+		["// @ts-ignore", "apps/data-service/src", ".test.ts"],
+		["// @ts-ignore", "scripts", ".ts"],
+	])("fails lint on %s in %s/*%s", (comment, dir, suffix) => {
+		const diagnostics = probeDiagnostics(dir, `${comment}\nexport const probe = 1;\n`, suffix);
+		expect(diagnostics.map(({ category, severity }) => ({ category, severity }))).toEqual([
+			{ category: NO_TS_IGNORE, severity: "error" },
+		]);
+	});
+
+	it("leaves @ts-expect-error allowed", () => {
+		const diagnostics = probeDiagnostics(
+			"apps/data-service/src",
+			'// @ts-expect-error\nexport const probe: number = "x";\n',
+		);
+		expect(diagnostics.filter((d) => d.category === NO_TS_IGNORE)).toEqual([]);
+	});
 });
 
 describe("no-then-chains plugin", () => {
