@@ -28,9 +28,10 @@ See the `hono.md` rule for the handler/service split, `Result`/`AppError` and ev
 **Middleware order** (in app.ts):
 1. `requestId()` - Hono's built-in from `hono/request-id`: keeps the caller's `X-Request-Id` when it is ≤ 255 characters of `[A-Za-z0-9_=-]`, else `cf-ray`, else a UUID
 2. `onError` - global error handler
-3. `cors` - CORS headers
-4. `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*`
-5. Route-specific, in this order: `rateLimiter`, `requireAuth()`, `validate` (`src/hono/validation.ts`: `zValidator` with a hook that throws, so a schema failure answers 400 `{ error, code: "VALIDATION", field?, requestId }` with the first issue)
+3. `notFound` - throws `HTTPException(404)`, so a request no route matches (a wrong method on a known path too) answers 404 `{ error: "Not Found", code: "NOT_FOUND", requestId }`; `/api/auth/*` never reaches it
+4. `cors` - CORS headers
+5. `rateLimiter("RATE_LIMIT_AUTH")` on `/api/auth/*`
+6. Route-specific, in this order: `rateLimiter`, `requireAuth()`, `validate` (`src/hono/validation.ts`: `zValidator` with a hook that throws, so a schema failure answers 400 `{ error, code: "VALIDATION", field?, requestId }` with the first issue)
 
 ## Endpoints
 

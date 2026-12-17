@@ -27,7 +27,7 @@ src/
 ├── auth/
 │   ├── setup.ts       # Auth config (providers, plugins)
 │   └── server.ts      # Auth server instance
-└── errors.ts          # Error contract: AppError, InvariantError, Result, unwrap, ErrorResponseSchema
+└── errors.ts          # Error contract: AppError, InvariantError, Result, unwrap, ErrorResponseSchema, logUnhandledError
 ```
 
 ## Consumer imports
