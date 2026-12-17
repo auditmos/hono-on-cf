@@ -1,3 +1,12 @@
+## [1.17.1](https://github.com/auditmos/hono-on-cf/compare/v1.17.0...v1.17.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **data-ops:** the readiness check's log line redacts secrets and query parameters ([1471e13](https://github.com/auditmos/hono-on-cf/commit/1471e13e0bb5bbc4fac00ca4337f3fd1fd6c4989))
+* **data-service:** a thrown value that is not an Error gets the JSON 500 and a record ([246d7e4](https://github.com/auditmos/hono-on-cf/commit/246d7e4019194d984fa37df6b7b364adee0d43d6))
+* **data-service:** an AppError with a status outside 400-599 is the logged generic 500 ([584a2fe](https://github.com/auditmos/hono-on-cf/commit/584a2fea0d34fdecf0648fc8894cc8b7c6979bf4))
+
 # [1.17.0](https://github.com/auditmos/hono-on-cf/compare/v1.16.0...v1.17.0) (2026-12-17)
 
 
