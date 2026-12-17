@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { sql } from "drizzle-orm";
 import { clients } from "../../client/table";
+import { describeLoggedError } from "../../errors";
 import { initDatabase, missingDatabaseEnvError } from "../setup";
 
 const sampleClients = [
@@ -42,8 +43,10 @@ async function seedDb() {
 	process.exit(0);
 }
 
-seedDb().catch((error) => {
+// One `seed_failed` line, never the raw error: a driver's message can echo a credential.
+seedDb().catch((error: unknown) => {
+	const line = { message: "seed_failed", error: describeLoggedError(error, process.env) };
 	// biome-ignore lint/suspicious/noConsole: CLI script; stderr is the only place its failure can surface
-	console.error(error);
+	console.error(JSON.stringify(line));
 	process.exit(1);
 });

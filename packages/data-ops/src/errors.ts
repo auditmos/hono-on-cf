@@ -356,6 +356,15 @@ export function logUnhandledError({
 }
 
 /**
+ * The record's `error` for `error`, described and redacted as
+ * {@link logUnhandledError} describes it, for a line written outside the
+ * Worker: the seed script's `seed_failed` line, with `process.env`. Never throws.
+ */
+export function describeLoggedError(error: unknown, env: unknown): LoggedError {
+	return describeError(error, secretValues(env));
+}
+
+/**
  * The log line of a failed health check, which answers a fixed status rather
  * than `error`'s message (#66, point 6, as saas-on-cf exports it):
  * `{ message: "health_check_failed", check, error }`, `check` naming what
