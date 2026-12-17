@@ -15,6 +15,11 @@ function toContentfulStatusCode(code: number): ContentfulStatusCode {
 	return 500;
 }
 
+/** An integer from 400 to 599, the only status an `AppError` answers with. */
+function isAppErrorStatus(status: number): status is ContentfulStatusCode {
+	return Number.isInteger(status) && status >= 400 && status <= 599;
+}
+
 /** An `HTTPException`'s `error` when nothing it carries says more, by status. */
 const STATUS_TEXT: Partial<Record<number, string>> = {
 	400: "Bad Request",
@@ -173,15 +178,16 @@ export async function onErrorHandler(err: Error, c: Context) {
 	const requestId = c.get("requestId") || "unknown";
 	c.header("x-request-id", requestId);
 
-	// An expected failure the API chose to answer with: never logged.
-	if (err instanceof AppError) {
+	// An expected failure the API chose to answer with: never logged. Any other
+	// status (600, 200, 302) is a wiring mistake: the logged generic 500 below.
+	if (err instanceof AppError && isAppErrorStatus(err.status)) {
 		const body: ErrorResponse = {
 			error: err.message,
 			code: err.code,
 			...(err.field === undefined ? {} : { field: err.field }),
 			requestId,
 		};
-		return c.json(body, toContentfulStatusCode(err.status));
+		return c.json(body, err.status);
 	}
 
 	if (err instanceof HTTPException) {

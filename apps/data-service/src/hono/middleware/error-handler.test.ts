@@ -399,4 +399,32 @@ describe("onErrorHandler logging", () => {
 			expect(consoleError).not.toHaveBeenCalled();
 		},
 	);
+
+	// A status that is not an integer from 400 to 599 is a wiring mistake, like an InvariantError.
+	it.each([600, 200, 302, 399, 404.5])(
+		"answers an AppError of %s as the generic 500 and logs it once",
+		async (status) => {
+			const message = "Email already exists";
+			const app = makeMountedApp(() => {
+				throw new AppError(message, "CONFLICT", status, "email");
+			});
+
+			const res = await app.request("/clients/42", { headers: { "x-request-id": "req-bad" } });
+
+			expect(res.status).toBe(500);
+			expect(res.headers.get("x-request-id")).toBe("req-bad");
+			expect(await res.json()).toEqual({
+				error: "Internal server error",
+				code: "INTERNAL",
+				requestId: "req-bad",
+			});
+			expect(loggedRecord()).toEqual({
+				message: "unhandled_error",
+				requestId: "req-bad",
+				method: "GET",
+				route: "/clients/:id",
+				error: { name: "AppError", message, stack: expect.stringContaining(message) },
+			});
+		},
+	);
 });
