@@ -321,6 +321,12 @@ describe("logUnhandledError", () => {
 			});
 		});
 
+		it("gives a thrown value that is not an Error no cause, even one with a cause property", () => {
+			logUnhandledError({ ...context, error: { cause: new Error("refused") } });
+
+			expect(onlyRecord().error).toEqual({ name: "NonError", message: "[object Object]" });
+		});
+
 		it("goes one level deep and leaves out the cause's stack", () => {
 			const inner = new Error("the socket closed");
 			const cause = new Error("connection lost", { cause: inner });
