@@ -71,6 +71,151 @@ export function unwrap<T>(result: Result<T>): T {
 	return result.data;
 }
 
+/**
+ * The keys of data-service's `.example.vars` ("Secrets only"), which its
+ * `error-handler.test.ts` holds this list equal to. No caller passes a secret
+ * into an error, but a driver can echo the credential it was handed back
+ * inside its message, and that message is logged.
+ */
+export const SECRET_ENV_KEYS = [
+	"DATABASE_HOST",
+	"DATABASE_USERNAME",
+	"DATABASE_PASSWORD",
+	"BETTER_AUTH_SECRET",
+	"BETTER_AUTH_URL",
+] as const;
+
+/** Shorter values would match too much unrelated text to be worth substituting. */
+const MIN_REDACTABLE_LENGTH = 8;
+
+/** Longest first, so a secret that contains another is replaced whole. */
+function secretValues(env: unknown): string[] {
+	if (typeof env !== "object" || env === null) return [];
+	const record = env as Record<string, unknown>;
+	const found: string[] = [];
+	for (const key of SECRET_ENV_KEYS) {
+		const value = record[key];
+		if (typeof value === "string" && value.length >= MIN_REDACTABLE_LENGTH) found.push(value);
+	}
+	return found.sort((a, b) => b.length - a.length);
+}
+
+function redact(text: string, secrets: string[]): string {
+	let out = text;
+	for (const secret of secrets) out = out.replaceAll(secret, "[redacted]");
+	return out;
+}
+
+/**
+ * `String(value)`; the tag of an object `String()` cannot convert
+ * (`Object.create(null)`); `[unprintable]` when even that throws (a revoked Proxy).
+ */
+function toText(value: unknown): string {
+	if (typeof value === "string") return value;
+	try {
+		return String(value);
+	} catch {
+		try {
+			return Object.prototype.toString.call(value);
+		} catch {
+			return "[unprintable]";
+		}
+	}
+}
+
+/** `instanceof` itself throws for a revoked Proxy or a throwing `getPrototypeOf` trap. */
+function isError(value: unknown): value is Error {
+	try {
+		return value instanceof Error;
+	} catch {
+		return false;
+	}
+}
+
+const UNREADABLE = Symbol("unreadable");
+
+/** `value[key]`, which may be a getter or a Proxy trap that throws. */
+function readField(value: object, key: string): unknown {
+	try {
+		return Reflect.get(value, key);
+	} catch {
+		return UNREADABLE;
+	}
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+	return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/**
+ * The error's own `name`; its class's name where `name` says nothing: not a
+ * non-empty string, or the inherited "Error" that a subclass such as Hono's
+ * `HTTPException` leaves; "Error" when the class has no usable name either.
+ */
+function errorName(error: Error): string {
+	const own = nonEmptyString(readField(error, "name"));
+	if (own !== undefined && own !== "Error") return own;
+	const errorClass = readField(error, "constructor");
+	const className =
+		typeof errorClass === "function" ? nonEmptyString(readField(errorClass, "name")) : undefined;
+	return className ?? "Error";
+}
+
+/**
+ * Never throws, whatever was thrown: a `message` that is not a string is
+ * logged as `String(value)`, one that cannot be read as `[unreadable]`, and a
+ * `stack` that is not a string is left out. Redacted before `JSON.stringify`:
+ * a secret with a `"` or `\` would no longer match once escaped.
+ */
+function describeError(
+	error: unknown,
+	secrets: string[],
+): { name: string; message: string; stack?: string } {
+	if (!isError(error)) return { name: "NonError", message: redact(toText(error), secrets) };
+
+	const rawMessage = readField(error, "message");
+	const message = rawMessage === UNREADABLE ? "[unreadable]" : toText(rawMessage);
+	const stack = readField(error, "stack");
+	return {
+		name: redact(errorName(error), secrets),
+		message: redact(message, secrets),
+		...(typeof stack === "string" && stack ? { stack: redact(stack, secrets) } : {}),
+	};
+}
+
+/**
+ * The one log record of an unexpected error (#66, point 6), written as a JSON
+ * string, the same function saas-on-cf exports. `onError` catches the error, so
+ * the Worker never records it: this line is the only trace an incident leaves.
+ * It carries the correlation id, the matched route pattern and the stack, never
+ * the URL, headers, cookies or body, and the values of {@link SECRET_ENV_KEYS}
+ * of 8 or more characters become `[redacted]`. `requestId` can still be the
+ * caller's own `x-request-id`.
+ */
+export function logUnhandledError({
+	error,
+	requestId,
+	method,
+	route,
+	env,
+}: {
+	error: unknown;
+	requestId: string;
+	method: string;
+	route: string;
+	env: unknown;
+}): void {
+	const record = {
+		message: "unhandled_error",
+		requestId,
+		method,
+		route,
+		error: describeError(error, secretValues(env)),
+	};
+	// biome-ignore lint/suspicious/noConsole: this function is the log pipeline
+	console.error(JSON.stringify(record));
+}
+
 /** Postgres `23505`. Drizzle keeps it in `error.cause.code`; `error.message` holds only the SQL. */
 export function isUniqueViolation(error: unknown): boolean {
 	if (!(error instanceof Error)) return false;

@@ -3,6 +3,7 @@ import {
 	type ErrorCode,
 	type ErrorResponse,
 	ErrorResponseSchema,
+	logUnhandledError,
 } from "@repo/data-ops/errors";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -102,73 +103,15 @@ function keepPreparedHeaders(c: Context, err: HTTPException): void {
 	}
 }
 
-interface UnhandledErrorRecord {
-	message: "unhandled_error";
-	requestId: string;
-	method: string;
-	route: string;
-	error: { name: string; message: string; stack?: string };
-}
-
-/**
- * The keys of `.example.vars` ("Secrets only"). A driver can echo the credential
- * it was handed back inside an error message, so their values never reach the log.
- */
-export const SECRET_ENV_KEYS = [
-	"DATABASE_HOST",
-	"DATABASE_USERNAME",
-	"DATABASE_PASSWORD",
-	"BETTER_AUTH_SECRET",
-	"BETTER_AUTH_URL",
-] as const;
-
-/** Shorter values would match too much unrelated text to be worth substituting. */
-const MIN_REDACTABLE_LENGTH = 8;
-
-/** Longest first, so a secret that contains another is replaced whole. */
-function secretValues(env: unknown): string[] {
-	if (typeof env !== "object" || env === null) return [];
-	const record = env as Record<string, unknown>;
-	const found: string[] = [];
-	for (const key of SECRET_ENV_KEYS) {
-		const value = record[key];
-		if (typeof value === "string" && value.length >= MIN_REDACTABLE_LENGTH) found.push(value);
-	}
-	return found.sort((a, b) => b.length - a.length);
-}
-
-function redact(text: string, secrets: string[]): string {
-	let out = text;
-	for (const secret of secrets) out = out.replaceAll(secret, "[redacted]");
-	return out;
-}
-
-function describeError(err: Error, secrets: string[]): UnhandledErrorRecord["error"] {
-	return {
-		// Hono's HTTPException leaves `name` as "Error".
-		name: err instanceof HTTPException ? "HTTPException" : err.name,
-		message: redact(err.message, secrets),
-		...(err.stack ? { stack: redact(err.stack, secrets) } : {}),
-	};
-}
-
-/**
- * `onError` catches the error, so the Worker never records it: this line is the
- * only trace an incident leaves. `route` is the matched pattern, not the URL, and
- * secret env values are redacted. The record still holds what the caller sent:
- * `requestId` can be their own `x-request-id`, and a Drizzle error's message and
- * stack carry the query's parameters (e.g. an email).
- */
+/** The one `unhandled_error` record (`logUnhandledError`); `route` is the matched pattern, not the URL. */
 function logUnexpectedFailure(c: Context, err: Error, requestId: string): void {
-	const record: UnhandledErrorRecord = {
-		message: "unhandled_error",
+	logUnhandledError({
+		error: err,
 		requestId,
 		method: c.req.method,
 		route: routePath(c),
-		error: describeError(err, secretValues(c.env)),
-	};
-	// biome-ignore lint/suspicious/noConsole: the one log line for an unexpected failure
-	console.error(JSON.stringify(record));
+		env: c.env,
+	});
 }
 
 /**
