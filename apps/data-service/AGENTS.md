@@ -27,10 +27,10 @@ See the `hono.md` rule for the handler/service split, `Result`/`AppError` and ev
 
 **Middleware order** (in app.ts):
 1. `requestId()` - Hono's built-in from `hono/request-id`: keeps the caller's `X-Request-Id` when it is ≤ 255 characters of `[A-Za-z0-9_=-]`, else `cf-ray`, else a UUID
-2. `catchNonError` - from `middleware/error-handler.ts`: Hono passes only an `Error` to `onError`, so this hands a thrown string or object to `onErrorHandler` (the generic 500, a `NonError` record)
-3. `onError` - global error handler
-4. `notFound` - throws `HTTPException(404)`, so a request no route matches (a wrong method on a known path too) answers 404 `{ error: "Not Found", code: "NOT_FOUND", requestId }`; `/api/auth/*` never reaches it
-5. `cors` - CORS headers
+2. `cors` - CORS headers
+3. `catchNonError` - from `middleware/error-handler.ts`: Hono passes only an `Error` to `onError`, so this hands a thrown string or object to `onErrorHandler` (the generic 500, a `NonError` record). It sits after the middlewares that only add headers, so its 500 carries them; anything else goes after it
+4. `onError` - global error handler
+5. `notFound` - throws `HTTPException(404)`, so a request no route matches (a wrong method on a known path too) answers 404 `{ error: "Not Found", code: "NOT_FOUND", requestId }`; `/api/auth/*` never reaches it
 6. `rateLimiter("RATE_LIMIT_AUTH", { windowSeconds: 60 })` on `/api/auth/*`: a throttled request answers 429 `{ error: "Too many requests", code: "RATE_LIMITED", retryAfter, requestId }` with `Retry-After`, both the limiter's `windowSeconds`
 7. Route-specific, in this order: `rateLimiter`, `requireAuth()`, `validate` (`src/hono/validation.ts`: `zValidator` with a hook that throws, so a schema failure answers 400 `{ error, code: "VALIDATION", field?, requestId }` with the first issue)
 
