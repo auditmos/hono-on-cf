@@ -15,17 +15,19 @@ function toContentfulStatusCode(code: number): ContentfulStatusCode {
 	return 500;
 }
 
-function getHttpStatusMessage(status: number): string {
-	const messages: Record<number, string> = {
-		400: "Bad Request",
-		401: "Unauthorized",
-		403: "Forbidden",
-		404: "Not Found",
-		409: "Conflict",
-		429: "Too Many Requests",
-		500: "Internal Server Error",
-	};
-	return messages[status] || "Error";
+/** An `HTTPException`'s `error` when nothing it carries says more, by status. */
+const STATUS_TEXT: Partial<Record<number, string>> = {
+	400: "Bad Request",
+	401: "Unauthorized",
+	403: "Forbidden",
+	404: "Not Found",
+	409: "Conflict",
+	429: "Too Many Requests",
+};
+
+/** Any other 4xx is "Request failed"; a 5xx is "Internal server error", as the generic 500 says. */
+function statusText(status: number): string {
+	return STATUS_TEXT[status] ?? (status >= 500 ? "Internal server error" : "Request failed");
 }
 
 /** An `HTTPException`'s code when its prepared body names none (contract point 2). */
@@ -52,18 +54,20 @@ function nonEmptyString(value: unknown): string | undefined {
 	return typeof value === "string" && value !== "" ? value : undefined;
 }
 
-function parseJsonObject(text: string): Record<string, unknown> | undefined {
+/** `text` parsed as JSON, or `undefined` when it is not JSON (`JSON.parse` never returns `undefined`). */
+function parseJson(text: string): unknown {
 	try {
-		const parsed: unknown = JSON.parse(text);
-		return isRecord(parsed) ? parsed : undefined;
+		return JSON.parse(text);
 	} catch {
 		return undefined;
 	}
 }
 
-/** The body of the response an `HTTPException` was built from (`{ res }`): its JSON object, else its text. */
+/** The body of the response an `HTTPException` was built from (`{ res }`). */
 interface PreparedBody {
+	/** Its fields, when it is a JSON object. */
 	json?: Record<string, unknown>;
+	/** The body itself when it is not JSON (`bearerAuth`'s `Unauthorized`); else empty. */
 	text: string;
 }
 
@@ -71,20 +75,23 @@ async function preparedBody(err: HTTPException): Promise<PreparedBody> {
 	if (!err.res) return { text: "" };
 	try {
 		const text = await err.res.text();
-		return { json: parseJsonObject(text), text };
+		const parsed = parseJson(text);
+		if (parsed === undefined) return { text };
+		return { json: isRecord(parsed) ? parsed : undefined, text: "" };
 	} catch {
 		return { text: "" };
 	}
 }
 
 /**
- * Its message; when that is empty, the prepared JSON body's `error`; else the
- * prepared text body; else the status text.
+ * The prepared JSON object's non-empty string `error`; else the non-empty
+ * message; else the prepared body's text when it is not JSON; else the status
+ * text. The same order in the three Hono templates.
  */
 function httpExceptionError(err: HTTPException, prepared: PreparedBody, status: number): string {
-	if (err.message) return err.message;
-	if (prepared.json) return nonEmptyString(prepared.json.error) ?? getHttpStatusMessage(status);
-	return prepared.text || getHttpStatusMessage(status);
+	return (
+		nonEmptyString(prepared.json?.error) ?? (err.message || prepared.text || statusText(status))
+	);
 }
 
 /** Headers this answer sets itself: the body is JSON, and the request id is the request's own. */

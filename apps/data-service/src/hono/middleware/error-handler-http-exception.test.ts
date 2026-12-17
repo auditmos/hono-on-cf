@@ -102,9 +102,10 @@ describe("onErrorHandler with an HTTPException", () => {
 		expect(await res.json()).toEqual({ error: "Taken", code: "CONFLICT", requestId: "req-http" });
 	});
 
-	// The `error` of an HTTPException: its message; when that is empty, the
-	// prepared JSON body's `error`; else the prepared text body; else the status text.
-	// Prepared responses are built when the row runs, not when the table is.
+	// The `error` of an HTTPException, the same in the three Hono templates: the
+	// prepared JSON object's non-empty string `error`; else the non-empty message;
+	// else the prepared body's text when it is not JSON and not empty; else the
+	// status text. Prepared responses are built when the row runs, not when the table is.
 	it.each<{
 		source: string;
 		status: 404 | 409 | 418;
@@ -113,10 +114,37 @@ describe("onErrorHandler with an HTTPException", () => {
 		error: string;
 	}>([
 		{
-			source: "the message, over a prepared JSON error",
+			source: "a prepared JSON error, over the message",
 			status: 409,
 			message: "From message",
 			res: () => Response.json({ error: "From JSON" }),
+			error: "From JSON",
+		},
+		{
+			source: "an empty message: the prepared JSON body's error",
+			status: 409,
+			res: () => Response.json({ error: "From JSON" }),
+			error: "From JSON",
+		},
+		{
+			source: "the message, when the prepared JSON body has no error",
+			status: 409,
+			message: "From message",
+			res: () => Response.json({ detail: "x" }),
+			error: "From message",
+		},
+		{
+			source: "the message, when the prepared JSON error is empty",
+			status: 409,
+			message: "From message",
+			res: () => Response.json({ error: "" }),
+			error: "From message",
+		},
+		{
+			source: "the message, when the prepared JSON error is not a string",
+			status: 409,
+			message: "From message",
+			res: () => Response.json({ error: 42 }),
 			error: "From message",
 		},
 		{
@@ -125,12 +153,6 @@ describe("onErrorHandler with an HTTPException", () => {
 			message: "From message",
 			res: () => new Response("From text"),
 			error: "From message",
-		},
-		{
-			source: "an empty message: the prepared JSON body's error",
-			status: 409,
-			res: () => Response.json({ error: "From JSON" }),
-			error: "From JSON",
 		},
 		{
 			source: "an empty message and a JSON body without error: the status text",
@@ -151,6 +173,18 @@ describe("onErrorHandler with an HTTPException", () => {
 			error: "Conflict",
 		},
 		{
+			source: "an empty message and a JSON array body, not its text: the status text",
+			status: 409,
+			res: () => Response.json(["From array"]),
+			error: "Conflict",
+		},
+		{
+			source: "an empty message and a JSON string body, not its text: the status text",
+			status: 409,
+			res: () => Response.json("From string"),
+			error: "Conflict",
+		},
+		{
 			source: "an empty message: the prepared text body",
 			status: 418,
 			res: () => new Response("I'm a teapot", { status: 418 }),
@@ -167,17 +201,35 @@ describe("onErrorHandler with an HTTPException", () => {
 			status: 404,
 			error: "Not Found",
 		},
-		{
-			source: "an empty message and a status with no text of its own: Error",
-			status: 418,
-			error: "Error",
-		},
 	])("takes error from $source", async ({ status, message, res, error }) => {
 		const answered = await answer(status, { message, res: res?.() });
 
 		expect(answered.status).toBe(status);
 		expect(((await answered.json()) as { error: unknown }).error).toBe(error);
 	});
+
+	// The status text, when nothing the exception carries says more.
+	it.each([
+		{ status: 400, error: "Bad Request" },
+		{ status: 401, error: "Unauthorized" },
+		{ status: 403, error: "Forbidden" },
+		{ status: 404, error: "Not Found" },
+		{ status: 409, error: "Conflict" },
+		{ status: 429, error: "Too Many Requests" },
+		{ status: 405, error: "Request failed" },
+		{ status: 418, error: "Request failed" },
+		{ status: 451, error: "Request failed" },
+		{ status: 500, error: "Internal server error" },
+		{ status: 503, error: "Internal server error" },
+	] as const)(
+		"answers a bare HTTPException($status) with error $error",
+		async ({ status, error }) => {
+			const answered = await answer(status, undefined);
+
+			expect(answered.status).toBe(status);
+			expect(((await answered.json()) as { error: unknown }).error).toBe(error);
+		},
+	);
 
 	it.each([
 		{
