@@ -101,4 +101,39 @@ describe("App answers a thrown value that is not an Error", () => {
 			error: logged,
 		});
 	});
+
+	/**
+	 * Contract point 6 (2026-12-17, A5): `catchNonError` sits after the
+	 * middlewares that only add headers, so CORS finishes on its 500 as it does on
+	 * the one `onError` writes. Hono's `cors` appends `Vary: Origin` after
+	 * `next()`, which a value unwinding through it would skip.
+	 */
+	it.each([
+		{ case: "a route handler", at: ROUTER },
+		{ case: "a middleware", at: MIDDLEWARE },
+	])("a string thrown from $case gets the headers an Error thrown there gets", async ({ at }) => {
+		const headersFor = async (value: unknown): Promise<[string, string][]> => {
+			thrown.value = value;
+			const res = await App.request(
+				at.path,
+				{
+					method: at.method,
+					headers: {
+						Origin: ORIGIN,
+						"X-Request-Id": "non-error-headers",
+						"cf-connecting-ip": "198.51.100.61",
+					},
+				},
+				workerEnv,
+			);
+			expect(res.status).toBe(500);
+			return [...res.headers].filter(([name]) => name !== "content-length");
+		};
+
+		const forError = await headersFor(new Error("lookup lost"));
+		const forString = await headersFor("lookup lost");
+
+		expect(forError).toContainEqual(["vary", "Origin"]);
+		expect(forString).toEqual(forError);
+	});
 });

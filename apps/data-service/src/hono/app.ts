@@ -14,7 +14,10 @@ export const App = new Hono<{ Bindings: Env }>();
 // [A-Za-z0-9_=-]; otherwise Cloudflare's ray id, so one id finds the request in
 // both this Worker's logs and the edge's; otherwise a fresh UUID.
 App.use("*", requestId({ generator: (c) => c.req.header("cf-ray") ?? crypto.randomUUID() }));
+App.use("*", createCorsMiddleware());
 // `onError` gets only an `Error`; a thrown string or object comes through here instead.
+// A middleware that only adds headers goes before it, so its 500 carries them as every
+// other error answer does; any other middleware or route goes after it.
 App.use("*", catchNonError);
 App.onError(onErrorHandler);
 // Thrown, not answered: `onErrorHandler` stays the only writer of error bodies,
@@ -24,7 +27,6 @@ App.onError(onErrorHandler);
 App.notFound(() => {
 	throw new HTTPException(404);
 });
-App.use("*", createCorsMiddleware());
 App.use("/api/auth/*", rateLimiter("RATE_LIMIT_AUTH", { windowSeconds: 60 }));
 
 App.route("/api/auth", auth);

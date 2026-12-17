@@ -222,9 +222,11 @@ export async function onErrorHandler(err: unknown, c: Context) {
 /**
  * Hono's `compose` passes `onError` only an `Error`, so anything else thrown
  * (a string, a plain object) would skip `onErrorHandler` and reach Cloudflare's
- * own 500, with no record. Registered right after `requestId()`, this hands such
- * a value to `onErrorHandler`: the generic 500 and a `NonError` record. An
- * `Error` is rethrown untouched: `onError` answers it where it was thrown.
+ * own 500, with no record. This hands such a value to `onErrorHandler`: the
+ * generic 500 and a `NonError` record. Registered after the middlewares that only
+ * add headers (`requestId()`, CORS), so they finish on that 500 as on any other,
+ * and ahead of every other middleware and route. An `Error` is rethrown
+ * untouched: `onError` answers it where it was thrown.
  */
 export const catchNonError: MiddlewareHandler = async (c, next) => {
 	try {
