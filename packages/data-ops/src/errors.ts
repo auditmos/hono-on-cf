@@ -88,16 +88,33 @@ export const SECRET_ENV_KEYS = [
 /** Shorter values would match too much unrelated text to be worth substituting. */
 const MIN_REDACTABLE_LENGTH = 8;
 
-/** Longest first, so a secret that contains another is replaced whole. */
+/**
+ * Each secret value as written and percent-encoded, the form `initDatabase`
+ * puts the username and password into the connection string in. Longest
+ * first, so a secret that contains another is replaced whole. The length bound
+ * is on the value as written.
+ */
 function secretValues(env: unknown): string[] {
 	if (typeof env !== "object" || env === null) return [];
 	const record = env as Record<string, unknown>;
 	const found: string[] = [];
 	for (const key of SECRET_ENV_KEYS) {
 		const value = record[key];
-		if (typeof value === "string" && value.length >= MIN_REDACTABLE_LENGTH) found.push(value);
+		if (typeof value === "string" && value.length >= MIN_REDACTABLE_LENGTH) {
+			found.push(value, ...encodedForm(value));
+		}
 	}
 	return found.sort((a, b) => b.length - a.length);
+}
+
+/** `encodeURIComponent(value)` where it differs; none for a lone surrogate, which has no encoded form. */
+function encodedForm(value: string): string[] {
+	try {
+		const encoded = encodeURIComponent(value);
+		return encoded === value ? [] : [encoded];
+	} catch {
+		return [];
+	}
 }
 
 function redact(text: string, secrets: string[]): string {
