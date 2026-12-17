@@ -1,3 +1,19 @@
+# [1.16.0](https://github.com/auditmos/hono-on-cf/compare/v1.15.1...v1.16.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* **data-ops:** a failed query's parameters never reach the log ([acd5eda](https://github.com/auditmos/hono-on-cf/commit/acd5eda509ded4b21e5f75c8d9117828f6b74866)), closes [#88](https://github.com/auditmos/hono-on-cf/issues/88)
+* **data-ops:** redact each secret's percent-encoded form too ([653dedd](https://github.com/auditmos/hono-on-cf/commit/653dedd0b74239da11879beadaf7c8cd4f6aa16b))
+* **data-ops:** redaction finds every secret on the original text, overlaps included ([aac0ec0](https://github.com/auditmos/hono-on-cf/commit/aac0ec037c9730488d9f7a1aaa9a775f5dca21ae)), closes [#81](https://github.com/auditmos/hono-on-cf/issues/81)
+* **data-service:** an HTTPException's error follows the shared precedence ([5c65ec9](https://github.com/auditmos/hono-on-cf/commit/5c65ec9ac61993239ffe9a389fc6627f48ac7093))
+* **data-service:** log the matched endpoint's pattern when a * middleware throws ([fa339de](https://github.com/auditmos/hono-on-cf/commit/fa339de8fa10bda5148f2e035446802c377f9f43))
+
+
+### Features
+
+* **data-service:** an unknown route answers the contract's JSON 404 ([442a81c](https://github.com/auditmos/hono-on-cf/commit/442a81c09521b73fb08b548c929cf53c7756532f))
+
 ## [1.15.1](https://github.com/auditmos/hono-on-cf/compare/v1.15.0...v1.15.1) (2026-12-17)
 
 
