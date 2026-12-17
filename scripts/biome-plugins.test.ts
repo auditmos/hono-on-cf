@@ -86,6 +86,139 @@ describe("no-then-chains plugin", () => {
 	});
 });
 
+const RAW_THROW_MESSAGE =
+	"Throw `AppError` or `InvariantError` from `@repo/data-ops/errors`, never a bare `Error` or a built-in subclass of it.";
+
+const throwing = (statement: string): string =>
+	`export function probe(err: unknown): never {\n\t${statement}\n}\n`;
+
+describe("no-raw-throw plugin", () => {
+	it.each([
+		`throw new Error("x");`,
+		"throw new Error();",
+		"throw new Error;",
+		`throw new Error("x", { cause: err });`,
+		`throw Error("x");`,
+		"throw Error();",
+		`throw new TypeError("x");`,
+		`throw new RangeError("x");`,
+		`throw new SyntaxError("x");`,
+		`throw new ReferenceError("x");`,
+		`throw new EvalError("x");`,
+		`throw new URIError("x");`,
+		`throw new AggregateError([err], "x");`,
+		`throw TypeError("x");`,
+	])("reports %s in data-service source", (statement) => {
+		expect(probeIn("apps/data-service/src", throwing(statement))).toEqual([RAW_THROW_MESSAGE]);
+	});
+
+	it("reports in data-ops source too", () => {
+		expect(probeIn("packages/data-ops/src", throwing(`throw new Error("x");`))).toEqual([
+			RAW_THROW_MESSAGE,
+		]);
+	});
+
+	it.each([
+		`throw new AppError("x", "CONFLICT", 409);`,
+		`throw new InvariantError("x");`,
+		`throw new HTTPException(429, { res: new Response() });`,
+		"throw err;",
+		"throw missingDatabaseEnvError();",
+	])("leaves %s alone", (statement) => {
+		expect(probeIn("apps/data-service/src", throwing(statement))).toEqual([]);
+	});
+
+	it("leaves tests alone", () => {
+		const diagnostics = probeDiagnostics(
+			"apps/data-service/src",
+			throwing(`throw new Error("x");`),
+			".test.ts",
+		);
+		expect(diagnostics.filter((d) => d.category === "plugin")).toEqual([]);
+	});
+});
+
+const ERROR_SUBCLASS_MESSAGE =
+	"Only `@repo/data-ops/errors` defines error classes: throw its `AppError` or `InvariantError` instead of extending an error class.";
+
+describe("no-error-subclass plugin", () => {
+	it.each([
+		"class Probe extends Error {}",
+		"export class Probe extends Error {}",
+		"class Probe extends TypeError {}",
+		"class Probe extends AggregateError {}",
+		"class Probe extends AppError {}",
+		"class Probe extends InvariantError {}",
+		"class Probe extends ApiError {}",
+		"class Probe extends HTTPException {}",
+		"export const Probe = class extends Error {};",
+		"export const Probe = class Named extends Error {};",
+		"export default class extends Error {}",
+		"export default class Probe extends Error {}",
+		"abstract class Probe extends Error {}",
+		"export abstract class Probe extends Error {}",
+		"export default abstract class Probe extends Error {}",
+		"export default abstract class extends Error {}",
+		`export class Probe extends Error {\n\tconstructor() {\n\t\tsuper("x");\n\t\tthis.name = "Probe";\n\t}\n}`,
+	])("reports %s in data-service source", (declaration) => {
+		expect(probeIn("apps/data-service/src", `${declaration}\n`)).toEqual([ERROR_SUBCLASS_MESSAGE]);
+	});
+
+	// The scope leaves out only the errors module itself, not the rest of its package.
+	it("reports beside the errors module in data-ops source", () => {
+		expect(probeIn("packages/data-ops/src", "export class Probe extends Error {}\n")).toEqual([
+			ERROR_SUBCLASS_MESSAGE,
+		]);
+	});
+
+	it.each([
+		"export class Probe {}",
+		"export class Probe extends Map<string, string> {}",
+		"export class Probe extends ProbeBase {}",
+	])("leaves %s alone", (declaration) => {
+		expect(probeIn("apps/data-service/src", `${declaration}\n`)).toEqual([]);
+	});
+
+	it("leaves the errors module and tests alone", () => {
+		expect(pluginMessages("packages/data-ops/src/errors.ts")).toEqual([]);
+		const diagnostics = probeDiagnostics(
+			"apps/data-service/src",
+			"export class Probe extends Error {}\n",
+			".test.ts",
+		);
+		expect(diagnostics.filter((d) => d.category === "plugin")).toEqual([]);
+	});
+});
+
+const NO_CONSOLE = "lint/suspicious/noConsole";
+
+describe("noConsole", () => {
+	it.each(["apps/data-service/src", "packages/data-ops/src"])(
+		"fails lint on a console call in %s",
+		(dir) => {
+			const diagnostics = probeDiagnostics(
+				dir,
+				"export const probe = (err: unknown) => console.error(err);\n",
+			);
+			expect(diagnostics.filter((d) => d.category === NO_CONSOLE).map((d) => d.severity)).toEqual([
+				"error",
+			]);
+		},
+	);
+
+	it.each([
+		["scripts", ".ts"],
+		["apps/data-service/src", ".test.ts"],
+	])("leaves console calls in %s/*%s alone", (dir, suffix) => {
+		const diagnostics = probeDiagnostics(
+			dir,
+			"export const probe = (err: unknown) => console.error(err);\n",
+			suffix,
+		);
+		expect(diagnostics.filter((d) => d.category === NO_CONSOLE)).toEqual([]);
+	});
+});
+
 describe("no-middleware-json-response plugin", () => {
 	it("tells middleware to throw an AppError or HTTPException", () => {
 		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
@@ -108,6 +241,35 @@ export const probe: MiddlewareHandler = async (c, next) => {
 		for (const message of messages) expect(message).toMatch(/HTTPException/);
 	});
 
+	it.each([
+		`c.text("Unauthorized", 401)`,
+		"c.body(null, 401)",
+		`c.html("<p>Unauthorized</p>", 401)`,
+		"c.newResponse(null, 401)",
+	])("rejects middleware that answers with %s", (call) => {
+		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
+
+export const probe: MiddlewareHandler = async (c) => ${call};
+`);
+		expect(messages).toEqual([MIDDLEWARE_JSON_MESSAGE]);
+	});
+
+	// rate-limiter.ts's shape: the 429 is a prepared response that onErrorHandler renders.
+	it("allows a prepared HTTPException response and the helper that builds it", () => {
+		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
+import { HTTPException } from "hono/http-exception";
+
+const throttled = (seconds: number): Response =>
+	Response.json({ error: "Too many requests", code: "RATE_LIMITED", retryAfter: seconds }, { status: 429 });
+
+export const probe: MiddlewareHandler = async (c, next) => {
+	if (c.req.header("x-block")) throw new HTTPException(429, { res: throttled(60) });
+	await next();
+};
+`);
+		expect(messages).toEqual([]);
+	});
+
 	it("allows middleware to read the request body", () => {
 		const messages = probeMiddleware(`import type { MiddlewareHandler } from "hono";
 
@@ -124,11 +286,12 @@ export const probe: MiddlewareHandler = async (c, next) => {
 	throw new Error("boom");
 }
 `);
-		expect(messages).toEqual([expect.stringMatching(/typed error class/)]);
+		expect(messages).toEqual([RAW_THROW_MESSAGE]);
 	});
 
 	it.each([
 		[`${MIDDLEWARE}/error-handler.ts`, "writes every error body"],
+		[`${MIDDLEWARE}/rate-limiter.ts`, "throws a prepared 429"],
 		[`${MIDDLEWARE}/require-auth.test.ts`, "builds test apps"],
 		["apps/data-service/src/hono/handlers/client-handlers.ts", "answers with c.json"],
 	])("leaves %s alone (it %s)", (relPath) => {
