@@ -14,6 +14,13 @@ Session policy and the required `bearer()` plugin are in this package's `AGENTS.
 - The Worker gets its instance through `setAuth()` / `getAuth()` in `src/auth/server.ts`
 - `config/auth.ts` builds an instance only for `better-auth:generate`; it needs the `DATABASE_*` env vars
 
+## Logging and Errors
+
+No log line may carry a failed query's parameters (an email, a session token). `createBetterAuth` keeps two options for that (`docs/decisions/error-handling.md`):
+
+- `logger: { log: logAuthEvent }` from `src/errors.ts`: each event Better Auth publishes (default level `warn`) is one line `{ message: "auth_log", level, text, errorName?, errorCode? }` on `console.error` / `console.warn` / `console.log` by level. `text` is the message's first line cut before `Failed query:`, `errorName` the first `Error` argument named as `logUnhandledError` names it, `errorCode` its `cause.code` when a string; every other argument is dropped, and it never throws. Tests: `src/auth/setup-logger.test.ts`
+- `onAPIError: { throw: true }`: without it better-call prints an error that is not an `APIError` whole (`# SERVER_ERROR:`). With it `handler()` still answers an `APIError` and throws anything else, for data-service's `onErrorHandler` to log once through `logUnhandledError`
+
 ## Changing the Schema
 
 - Never edit `src/drizzle/auth-schema.ts`. Change `setup.ts`, then run `pnpm better-auth:generate`, then `db:generate:{env}` + `db:migrate:{env}`

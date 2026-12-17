@@ -39,7 +39,7 @@ See the `hono.md` rule for the handler/service split, `Result`/`AppError` and ev
 - `GET /health/ready` - readiness (checks DB)
 - `GET /clients` - public list
 - `GET|POST|PUT|DELETE /clients/*` - CRUD (GET /:id + mutations require auth)
-- `POST /api/auth/*` - Better Auth routes (sign-up, sign-in, sign-out, get-session)
+- `POST /api/auth/*` - Better Auth routes (sign-up, sign-in, sign-out, get-session). Better Auth answers its own errors (`{ message, code }`); anything else it throws (a failed query) is the contract's 500 from `onErrorHandler`, logged once as `unhandled_error`
 
 <important if="you are adding or modifying routes, handlers, or middleware">
 

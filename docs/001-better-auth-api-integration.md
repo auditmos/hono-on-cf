@@ -128,6 +128,8 @@ Note: `initDatabase()` sets the DB on a module-level variable; `getDb()` retriev
 
 ### Better Auth Setup (data-ops)
 
+> **Note (2026-12-17):** `createBetterAuth` also sets `logger: { log: logAuthEvent }` and `onAPIError: { throw: true }`, so no log line carries a failed query's parameters (an email, a session token): Better Auth's own lines are `{ message: "auth_log", level, text, errorName?, errorCode? }`, and an error its router doesn't answer is thrown to `onErrorHandler` (see Mounting Auth Routes; `docs/decisions/error-handling.md`). The sample below is kept as written.
+
 ```ts
 // packages/data-ops/src/auth/setup.ts
 export const createBetterAuth = (config: {
@@ -252,6 +254,8 @@ App.route("/health", health);
 App.route("/clients", clients);
 ```
 
+Better Auth answers its own errors (`APIError`s) with their status and `{ message, code }`. Any other error (a failed query, e.g. a sign-in with the database unreachable) is thrown out of `handler()` (`onAPIError.throw`, 2026-12-17) and reaches `onErrorHandler`: 500 `{ error: "Internal server error", code: "INTERNAL", requestId }` with `X-Request-Id`, and one `unhandled_error` record with `route: "/api/auth/*"` and the query's parameters `[redacted]`. Until then the router printed it whole and answered 500 with no body.
+
 ### Public vs Protected Endpoint Examples
 
 > **Note (#69):** `resultToResponse` was replaced by `unwrap` from `@repo/data-ops/errors`: handlers now answer `c.json(unwrap(await clientService.x()), status)`, and `onErrorHandler` writes every error body. **Note (#70):** `zValidator(...)` was replaced by `validate(...)` from `apps/data-service/src/hono/validation.ts`, so a schema failure answers 400 `{ error, code: "VALIDATION", field?, requestId }`. The sample below is kept as written.
@@ -372,6 +376,7 @@ The migration was done as a clean cutover — no dual-token phase:
 - Better Auth handles password hashing internally (bcrypt/argon2)
 - `/api/auth/*` rate-limited at 20 req/min per IP to prevent brute force
 - `approved` field gates access — unapproved users get 403 even with valid sessions
+- No log line carries an email, a password or a session token: Better Auth's lines go through `logAuthEvent`, which drops every argument but the first `Error`'s name and `cause.code`, and an error its router doesn't answer is logged once by `logUnhandledError`, its query parameters redacted (2026-12-17)
 
 ## File Changes Summary
 

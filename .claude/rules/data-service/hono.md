@@ -60,7 +60,8 @@ clients.get("/:id", requireAuth(), validate("param", IdParamSchema), async (c) =
 - Don't add an `ApiError` class: no frontend calls this API, and `AppError`, `HTTPException` and `Result<T>` cover every request
 - A check that runs at Worker startup, outside any request (e.g. `assertCorsConfig`), throws `InvariantError(message)` from `@repo/data-ops/errors`: there is no Hono context, a wiring mistake is no `AppError`, and the `no-raw-throw` Biome plugin bans `throw new Error(...)`. Don't add an error class of your own; only `@repo/data-ops/errors` extends `Error`
 - `ErrorResponseSchema` in `@repo/data-ops/errors` describes every error body — change it with them
-- Known deviation, by decision: Better Auth's own `/api/auth/*` errors are `{ message, code }`
+- Known deviation, by decision: Better Auth's own `/api/auth/*` errors (its `APIError`s) are `{ message, code }`
+- Under `/api/auth/*`, `createBetterAuth`'s `onAPIError: { throw: true }` makes `getAuth().handler()` answer an `APIError` itself (its status and body, never an `unhandled_error`) and throw anything else (a failed query), which reaches `onErrorHandler` as any unexpected error does: the contract's 500 and one record with `route: "/api/auth/*"`. Don't catch it in `auth-handlers.ts`. Better Auth's own log lines are `auth_log` records (`.claude/rules/data-ops/better-auth.md`). Tests: `apps/data-service/src/hono/app-auth-logs.test.ts`
 - Don't answer an unknown route with `c.json` in `App.notFound`: throw, so `onErrorHandler` stays the one writer
 
 ### Postgres errors

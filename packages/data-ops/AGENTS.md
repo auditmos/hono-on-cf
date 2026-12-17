@@ -27,7 +27,7 @@ src/
 ├── auth/
 │   ├── setup.ts       # Auth config (providers, plugins)
 │   └── server.ts      # Auth server instance
-└── errors.ts          # Error contract: AppError, InvariantError, Result, unwrap, ErrorResponseSchema, logUnhandledError
+└── errors.ts          # Error contract: AppError, InvariantError, Result, unwrap, ErrorResponseSchema, logUnhandledError, logAuthEvent
 ```
 
 ## Consumer imports
@@ -77,6 +77,8 @@ import { AppError, type Result, unwrap, ErrorResponseSchema } from "@repo/data-o
 Session policy: `expiresIn` is set to 400 days (RFC 6265 cookie Max-Age limit enforced by `better-call`). `updateAge: 86400` rolls expiry daily — effectively no-expiry for active users. Sessions are revoked manually by deleting from `auth_session`.
 
 `bearer()` plugin in `createBetterAuth` is required — it converts `Authorization: Bearer <token>` to an internal cookie lookup. Do not remove.
+
+`logger: { log: logAuthEvent }` and `onAPIError: { throw: true }` in `createBetterAuth` are required too: without them Better Auth prints a failed query whole, its parameters (an email, a session token) included. Its lines become `auth_log` records, and an error its router doesn't answer is thrown to data-service's `onErrorHandler`. Details: the `better-auth.md` rule.
 
 </important>
 
