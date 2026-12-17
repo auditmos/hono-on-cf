@@ -1,6 +1,6 @@
 # Universal TypeScript Rules
 
-Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ignore` (`noTsIgnore`), guarded index access (`noUncheckedIndexedAccess`), no `throw new Error(...)` in `src` (`no-raw-throw` plugin), no `.then()` chains (`no-then-chains` plugin). Fix the cause; never silence them.
+Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ignore` (`noTsIgnore`), guarded index access (`noUncheckedIndexedAccess`), no `.then()` chains (`no-then-chains` plugin), and in `src` (tests exempt): no `throw new Error(…)` or `throw Error(…)` with any arguments, nor a built-in subclass (`TypeError`, `RangeError`, …) (`no-raw-throw` plugin), no class extending an error class outside `packages/data-ops/src/errors.ts` (`no-error-subclass` plugin), no `console` call (`noConsole`, an error; scripts and tests exempt). Fix the cause; never silence them. The only `biome-ignore`s for `noConsole` are the deliberate log pipelines listed in `.claude/rules/error-handling.md`; log an error by letting it propagate, never with a `console` call of your own.
 
 ## Types
 
@@ -14,7 +14,7 @@ Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ig
 
 - The error classes live in `@repo/data-ops/errors` (`docs/decisions/error-handling.md`): `AppError(message, code, status, field?)` for an expected failure whose message reaches the client, `InvariantError(message)` for a wiring mistake, which becomes a logged, generic 500
 - Return `Result<T>` (from `@repo/data-ops/errors`) for errors a caller should handle, and `unwrap` it in the handler; let unexpected ones propagate to be logged, never log them yourself
-- A check outside any request (a startup check, a missing env var, an uninitialised singleton) throws `InvariantError` too. No class outside `@repo/data-ops/errors` extends `Error`; review enforces it, as no lint rule does yet
+- A check outside any request (a startup check, a missing env var, an uninitialised singleton) throws `InvariantError` too. No class outside `@repo/data-ops/errors` extends `Error`, a built-in subclass of it, `AppError`, `InvariantError` or `HTTPException`; `no-error-subclass` fails lint on one
 - The body, what is logged and what is redacted: `.claude/rules/error-handling.md`
 
 ## Naming
