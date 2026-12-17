@@ -362,4 +362,41 @@ describe("onErrorHandler logging", () => {
 		expect(body).not.toHaveProperty("field");
 		expect(consoleError).not.toHaveBeenCalled();
 	});
+
+	it("keeps an AppError's empty field in its body", async () => {
+		const app = makeMountedApp(() => {
+			throw new AppError("Invalid input", "VALIDATION", 400, "");
+		});
+
+		const res = await app.request("/clients/42", { headers: { "x-request-id": "req-400" } });
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({
+			error: "Invalid input",
+			code: "VALIDATION",
+			field: "",
+			requestId: "req-400",
+		});
+		expect(consoleError).not.toHaveBeenCalled();
+	});
+
+	// The bounds of "an integer from 400 to 599": a 5xx AppError is an answer the code chose too.
+	it.each([400, 503, 599])(
+		"answers an AppError of %i with its own body and never logs it",
+		async (status) => {
+			const app = makeMountedApp(() => {
+				throw new AppError("Upstream unavailable", "INTERNAL", status);
+			});
+
+			const res = await app.request("/clients/42", { headers: { "x-request-id": "req-app" } });
+
+			expect(res.status).toBe(status);
+			expect(await res.json()).toEqual({
+				error: "Upstream unavailable",
+				code: "INTERNAL",
+				requestId: "req-app",
+			});
+			expect(consoleError).not.toHaveBeenCalled();
+		},
+	);
 });
