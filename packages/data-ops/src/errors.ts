@@ -322,15 +322,6 @@ function redactLogged(text: string, secrets: string[]): string {
 }
 
 /**
- * The message {@link logUnhandledError} would record for `error`, redacted the
- * same way, for another log line that may carry a driver's message (the
- * readiness check), as tstack-on-cf exports it. Never throws.
- */
-export function redactedErrorMessage(error: unknown, env: unknown): string {
-	return describeError(error, secretValues(env)).message;
-}
-
-/**
  * The one log record of an unexpected error (#66, point 6), written as a JSON
  * string, the same function saas-on-cf exports. `onError` catches the error, so
  * the Worker never records it: this line is the only trace an incident leaves.
@@ -362,6 +353,31 @@ export function logUnhandledError({
 	};
 	// biome-ignore lint/suspicious/noConsole: this function is the log pipeline
 	console.error(JSON.stringify(record));
+}
+
+/**
+ * The log line of a failed health check, which answers a fixed status rather
+ * than `error`'s message (#66, point 6, as saas-on-cf exports it):
+ * `{ message: "health_check_failed", check, error }`, `check` naming what
+ * failed (`database`), `error` described and redacted as `logUnhandledError`
+ * describes it, its cause included. Never throws.
+ */
+export function logHealthCheckFailure({
+	check,
+	error,
+	env,
+}: {
+	check: string;
+	error: unknown;
+	env: unknown;
+}): void {
+	const line = {
+		message: "health_check_failed",
+		check,
+		error: describeError(error, secretValues(env)),
+	};
+	// biome-ignore lint/suspicious/noConsole: this function is the health check's log pipeline
+	console.error(JSON.stringify(line));
 }
 
 /** `error.cause.code` when it is a string; nothing when either cannot be read. */

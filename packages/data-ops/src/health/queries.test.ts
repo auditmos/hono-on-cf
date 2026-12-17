@@ -1,62 +1,83 @@
 import { getDb } from "../database/setup";
+import { checkDatabase } from "./queries";
 
 vi.mock("../database/setup", () => ({
 	getDb: vi.fn(),
 }));
 
+const CONSOLE_METHODS = ["error", "warn", "log", "info", "debug"] as const;
+
+/** Every console call, by method, so a test proves nothing else was logged. */
+function captureConsole(): { method: string; args: unknown[] }[] {
+	const calls: { method: string; args: unknown[] }[] = [];
+	for (const method of CONSOLE_METHODS) {
+		vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+			calls.push({ method, args });
+		});
+	}
+	return calls;
+}
+
+function failWith(error: unknown): void {
+	vi.mocked(getDb).mockReturnValue({
+		execute: vi.fn().mockRejectedValue(error),
+		// biome-ignore lint/suspicious/noExplicitAny: test stub
+	} as any);
+}
+
 describe("checkDatabase", () => {
+	let calls: { method: string; args: unknown[] }[] = [];
+
 	beforeEach(() => {
 		vi.mocked(getDb).mockReset();
+		calls = captureConsole();
 	});
 
-	it("returns 'disconnected' when db.execute rejects", async () => {
-		const cause = Object.assign(new Error("ECONNREFUSED"), {
-			code: "ECONNREFUSED",
-		});
-		const dbError = Object.assign(new Error("connection refused"), { cause });
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	/** The one line logged: a `console.error` of one JSON string. */
+	function onlyLine(): string {
+		expect(calls, "exactly one console call").toHaveLength(1);
+		const [call] = calls;
+		expect(call?.method).toBe("error");
+		expect(call?.args).toHaveLength(1);
+		expect(typeof call?.args[0]).toBe("string");
+		return call?.args[0] as string;
+	}
+
+	it("returns 'connected' and logs nothing when the database answers", async () => {
 		vi.mocked(getDb).mockReturnValue({
-			execute: vi.fn().mockRejectedValue(dbError),
+			execute: vi.fn().mockResolvedValue({ rows: [] }),
 			// biome-ignore lint/suspicious/noExplicitAny: test stub
 		} as any);
 
-		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-		try {
-			const { checkDatabase } = await import("./queries");
-			await expect(checkDatabase({})).resolves.toBe("disconnected");
-		} finally {
-			errorSpy.mockRestore();
-		}
+		await expect(checkDatabase({})).resolves.toBe("connected");
+		expect(calls).toEqual([]);
 	});
 
-	it("logs structured JSON containing error message and cause.code on failure", async () => {
-		const cause = Object.assign(new Error("ECONNREFUSED"), {
-			code: "ECONNREFUSED",
+	/**
+	 * Contract point 6 (2026-12-17, A7): one `health_check_failed` line, written
+	 * by `logHealthCheckFailure`, `error` described as the `unhandled_error`
+	 * record's, its cause included.
+	 */
+	it("returns 'disconnected' and logs one health_check_failed line with the cause", async () => {
+		const cause = Object.assign(new Error("ECONNREFUSED"), { code: "ECONNREFUSED" });
+		failWith(new Error("connection refused", { cause }));
+
+		await expect(checkDatabase({})).resolves.toBe("disconnected");
+
+		expect(JSON.parse(onlyLine())).toEqual({
+			message: "health_check_failed",
+			check: "database",
+			error: {
+				name: "Error",
+				message: "connection refused",
+				stack: expect.stringContaining("connection refused"),
+				cause: { name: "Error", message: "ECONNREFUSED", code: "ECONNREFUSED" },
+			},
 		});
-		const dbError = Object.assign(new Error("connection refused"), { cause });
-		vi.mocked(getDb).mockReturnValue({
-			execute: vi.fn().mockRejectedValue(dbError),
-			// biome-ignore lint/suspicious/noExplicitAny: test stub
-		} as any);
-
-		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-		try {
-			const { checkDatabase } = await import("./queries");
-			await checkDatabase({});
-
-			expect(errorSpy).toHaveBeenCalledTimes(1);
-			const firstCall = errorSpy.mock.calls[0];
-			expect(firstCall).toBeDefined();
-			const payload = firstCall?.[0];
-			expect(typeof payload).toBe("string");
-			const parsed = JSON.parse(payload as string) as {
-				message?: string;
-				cause?: { code?: string };
-			};
-			expect(parsed.message).toBe("connection refused");
-			expect(parsed.cause?.code).toBe("ECONNREFUSED");
-		} finally {
-			errorSpy.mockRestore();
-		}
 	});
 
 	// A wrong DATABASE_PASSWORD makes Postgres answer "password authentication
@@ -71,37 +92,48 @@ describe("checkDatabase", () => {
 			),
 			{ code: "28P01" },
 		);
-		const dbError = Object.assign(
-			new Error(`Failed query: select 1 /* ${username} */\nparams: ada@example.com,${password}`),
-			{ cause },
+		failWith(
+			Object.assign(
+				new Error(`Failed query: select 1 /* ${username} */\nparams: ada@example.com,${password}`),
+				{ name: "DrizzleQueryError", cause },
+			),
 		);
-		vi.mocked(getDb).mockReturnValue({
-			execute: vi.fn().mockRejectedValue(dbError),
-			// biome-ignore lint/suspicious/noExplicitAny: test stub
-		} as any);
 
-		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-		try {
-			const { checkDatabase } = await import("./queries");
-			await expect(
-				checkDatabase({ DATABASE_USERNAME: username, DATABASE_PASSWORD: password }),
-			).resolves.toBe("disconnected");
+		await expect(
+			checkDatabase({ DATABASE_USERNAME: username, DATABASE_PASSWORD: password }),
+		).resolves.toBe("disconnected");
 
-			expect(errorSpy).toHaveBeenCalledTimes(1);
-			const line = String(errorSpy.mock.calls[0]?.[0]);
-			expect(JSON.parse(line)).toEqual({
-				event: "health.database.check_failed",
+		const line = onlyLine();
+		expect(JSON.parse(line)).toEqual({
+			message: "health_check_failed",
+			check: "database",
+			error: {
+				name: "DrizzleQueryError",
 				message: "Failed query: select 1 /* [redacted] */\nparams: [redacted]",
+				stack: expect.any(String),
 				cause: {
+					name: "Error",
 					message: "password authentication failed for user '[redacted]' ([redacted])",
 					code: "28P01",
 				},
-			});
-			for (const leak of [username, password, encodeURIComponent(password), "ada@example.com"]) {
-				expect(line).not.toContain(leak);
-			}
-		} finally {
-			errorSpy.mockRestore();
+			},
+		});
+		for (const leak of [username, password, encodeURIComponent(password), "ada@example.com"]) {
+			expect(line).not.toContain(leak);
 		}
+	});
+
+	it("logs a thrown value that is not an Error as NonError", async () => {
+		vi.mocked(getDb).mockImplementation(() => {
+			throw "not initialised";
+		});
+
+		await expect(checkDatabase({})).resolves.toBe("disconnected");
+
+		expect(JSON.parse(onlyLine())).toEqual({
+			message: "health_check_failed",
+			check: "database",
+			error: { name: "NonError", message: "not initialised" },
+		});
 	});
 });
