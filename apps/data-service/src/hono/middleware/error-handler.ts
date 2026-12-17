@@ -158,7 +158,7 @@ export async function onErrorHandler(err: Error, c: Context) {
 	}
 
 	// Never `err.message`: a Drizzle error's message is the SQL and its parameters.
-	// It goes to the log instead.
+	// It goes to the log, its parameters redacted (`logUnhandledError`).
 	logUnexpectedFailure(c, err, requestId);
 	return c.json({ error: "Internal server error", code: "INTERNAL", requestId }, 500);
 }

@@ -146,7 +146,7 @@ describe("onErrorHandler logging", () => {
 		return JSON.parse(args[0] as string);
 	};
 
-	it("logs one unhandled_error record with the matched route pattern, not the URL", async () => {
+	it("logs one unhandled_error record with the matched route pattern and the SQL, never its parameters", async () => {
 		const app = makeMountedApp(() => {
 			throw new Error(DB_ERROR);
 		});
@@ -154,13 +154,15 @@ describe("onErrorHandler logging", () => {
 		const res = await app.request("/clients/42");
 
 		expect(res.status).toBe(500);
+		const withheld = "Failed query: select * from clients\nparams: [redacted]";
 		expect(loggedRecord()).toEqual({
 			message: "unhandled_error",
 			requestId: res.headers.get("x-request-id"),
 			method: "GET",
 			route: "/clients/:id",
-			error: { name: "Error", message: DB_ERROR, stack: expect.stringContaining(DB_ERROR) },
+			error: { name: "Error", message: withheld, stack: expect.stringContaining(withheld) },
 		});
+		expect(JSON.stringify(loggedRecord())).not.toContain("ada@example.com");
 	});
 
 	it("answers an InvariantError with the generic 500 and logs it by its name", async () => {

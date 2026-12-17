@@ -121,15 +121,60 @@ interface Span {
 	end: number;
 }
 
+/** Drizzle's message for a failed query: `Failed query: <SQL>\nparams: <values>`. */
+const FAILED_QUERY = "Failed query: ";
+const QUERY_PARAMS = "\nparams: ";
+
 /**
- * Every character that belongs to a literal occurrence of a secret is redacted.
+ * Where the parameters start: just past the first `\nparams: ` that follows a
+ * `Failed query: `, or past the first `\nparams: ` at all when the text is
+ * known to come after one. -1 when there is none.
+ */
+function paramsStart(text: string, afterFailedQuery = false): number {
+	const query = afterFailedQuery ? 0 : text.indexOf(FAILED_QUERY);
+	if (query === -1) return -1;
+	const params = text.indexOf(QUERY_PARAMS, afterFailedQuery ? 0 : query + FAILED_QUERY.length);
+	return params === -1 ? -1 : params + QUERY_PARAMS.length;
+}
+
+/** A failed query's parameters in a logged text: everything after its `params: `. The SQL stays. */
+function paramSpans(text: string): Span[] {
+	const start = paramsStart(text);
+	return start === -1 ? [] : [{ start, end: text.length }];
+}
+
+/**
+ * A stack keeps its frames: each verbatim occurrence of the message loses only
+ * its own parameters, and a `\nparams: ` elsewhere after a failed query loses
+ * everything after it. Without the message verbatim, everything after
+ * `params: ` goes, frames included, since the end of the parameters is unknown.
+ */
+function stackParamSpans(stack: string, message: string): Span[] {
+	const inMessage = paramsStart(message);
+	if (inMessage === -1 || !stack.includes(message)) return paramSpans(stack);
+
+	const spans: Span[] = [];
+	let from = 0;
+	for (let at = stack.indexOf(message); at !== -1; at = stack.indexOf(message, from)) {
+		const stray = paramsStart(stack.slice(from, at), from > 0);
+		if (stray !== -1) return [...spans, { start: from + stray, end: stack.length }];
+		spans.push({ start: at + inMessage, end: at + message.length });
+		from = at + message.length;
+	}
+	const stray = paramsStart(stack.slice(from), true);
+	return stray === -1 ? spans : [...spans, { start: from + stray, end: stack.length }];
+}
+
+/**
+ * Every character that belongs to a literal occurrence of a secret is redacted,
+ * and so is every character of `withheld` (a failed query's parameters).
  * Occurrences are found on the original text, overlapping ones of one value
  * included: replacing one secret at a time would leave the tail of a second
  * that overlaps it. Spans that share a character become one `[redacted]`;
  * those that only touch stay separate.
  */
-function redact(text: string, secrets: string[]): string {
-	const spans: Span[] = [];
+function redact(text: string, secrets: string[], withheld: Span[]): string {
+	const spans: Span[] = [...withheld];
 	for (const secret of secrets) {
 		for (let at = text.indexOf(secret); at !== -1; at = text.indexOf(secret, at + 1)) {
 			spans.push({ start: at, end: at + secret.length });
@@ -218,16 +263,23 @@ function describeError(
 	error: unknown,
 	secrets: string[],
 ): { name: string; message: string; stack?: string } {
-	if (!isError(error)) return { name: "NonError", message: redact(toText(error), secrets) };
+	if (!isError(error)) return { name: "NonError", message: redactLogged(toText(error), secrets) };
 
 	const rawMessage = readField(error, "message");
 	const message = rawMessage === UNREADABLE ? "[unreadable]" : toText(rawMessage);
 	const stack = readField(error, "stack");
 	return {
-		name: redact(errorName(error), secrets),
-		message: redact(message, secrets),
-		...(typeof stack === "string" && stack ? { stack: redact(stack, secrets) } : {}),
+		name: redactLogged(errorName(error), secrets),
+		message: redactLogged(message, secrets),
+		...(typeof stack === "string" && stack
+			? { stack: redact(stack, secrets, stackParamSpans(stack, message)) }
+			: {}),
 	};
+}
+
+/** A logged text without its secrets and without a failed query's parameters. */
+function redactLogged(text: string, secrets: string[]): string {
+	return redact(text, secrets, paramSpans(text));
 }
 
 /**
@@ -235,9 +287,10 @@ function describeError(
  * string, the same function saas-on-cf exports. `onError` catches the error, so
  * the Worker never records it: this line is the only trace an incident leaves.
  * It carries the correlation id, the matched route pattern and the stack, never
- * the URL, headers, cookies or body, and the values of {@link SECRET_ENV_KEYS}
- * of 8 or more characters become `[redacted]`. `requestId` can still be the
- * caller's own `x-request-id`.
+ * the URL, headers, cookies or body. The values of {@link SECRET_ENV_KEYS} of 8
+ * or more characters (as written and percent-encoded) and a failed Drizzle
+ * query's parameters become `[redacted]`; the SQL stays. `requestId` can still
+ * be the caller's own `x-request-id`.
  */
 export function logUnhandledError({
 	error,
