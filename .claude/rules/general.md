@@ -1,6 +1,6 @@
 # Universal TypeScript Rules
 
-Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), guarded index access (`noUncheckedIndexedAccess`), no `throw new Error(...)` in `src` (`no-raw-throw` plugin), no `.then()` chains (`no-then-chains` plugin). Fix the cause; never silence them.
+Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ignore` (`noTsIgnore`), guarded index access (`noUncheckedIndexedAccess`), no `throw new Error(...)` in `src` (`no-raw-throw` plugin), no `.then()` chains (`no-then-chains` plugin). Fix the cause; never silence them.
 
 ## Types
 
