@@ -175,6 +175,10 @@ describe("no-error-subclass plugin", () => {
 		"export class Probe {}",
 		"export class Probe extends Map<string, string> {}",
 		"export class Probe extends ProbeBase {}",
+		// Type-level `extends` is no class.
+		"export function probe<T extends Error>(e: T): T {\n\treturn e;\n}",
+		"export type Probe<T> = T extends Error ? true : false;",
+		"export interface Probe extends Error {\n\tcode: string;\n}",
 	])("leaves %s alone", (declaration) => {
 		expect(probeIn("apps/data-service/src", `${declaration}\n`)).toEqual([]);
 	});
