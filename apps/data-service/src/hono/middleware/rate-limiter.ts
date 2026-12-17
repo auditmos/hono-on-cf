@@ -30,6 +30,24 @@ const resolveKey = (c: Context<{ Bindings: Env }>): string => {
 	return SHARED_UNIDENTIFIED_KEY;
 };
 
+/** What a throttled caller is told, saas-on-cf's shape; `onErrorHandler` adds `requestId`. */
+interface ThrottledBody {
+	error: string;
+	code: "RATE_LIMITED";
+	/** Seconds, the same number `Retry-After` carries. */
+	retryAfter: number;
+}
+
+/** The prepared 429: `onErrorHandler` keeps its body's fields and its `Retry-After`. */
+const throttledResponse = (windowSeconds: number): Response => {
+	const body: ThrottledBody = {
+		error: "Too many requests",
+		code: "RATE_LIMITED",
+		retryAfter: windowSeconds,
+	};
+	return Response.json(body, { status: 429, headers: { "Retry-After": String(windowSeconds) } });
+};
+
 export const rateLimiter = (
 	bindingKey: RateLimitBindingKey,
 	{ windowSeconds }: RateLimiterOptions,
@@ -37,11 +55,7 @@ export const rateLimiter = (
 	return async (c, next) => {
 		const binding = c.env[bindingKey] as RateLimit;
 		const { success } = await binding.limit({ key: resolveKey(c) });
-		if (!success) {
-			// Set on the context, so the response onErrorHandler writes keeps it.
-			c.header("Retry-After", String(windowSeconds));
-			throw new HTTPException(429, { message: "Too many requests" });
-		}
+		if (!success) throw new HTTPException(429, { res: throttledResponse(windowSeconds) });
 		return next();
 	};
 };

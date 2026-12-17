@@ -46,9 +46,11 @@ describe("rateLimiter", () => {
 
 		expect(res.status).toBe(429);
 		expect(res.headers.get("Retry-After")).toBe("60");
+		expect(res.headers.get("X-Request-Id")).toBe("req-429");
 		expect(await res.json()).toEqual({
 			error: "Too many requests",
 			code: "RATE_LIMITED",
+			retryAfter: 60,
 			requestId: "req-429",
 		});
 	});
@@ -115,6 +117,11 @@ describe("rateLimiter", () => {
 
 		expect(res.status).toBe(429);
 		expect(res.headers.get("Retry-After")).toBe("60");
+		// The body says it too, as a number, beside the id the header carries.
+		const body = (await res.json()) as Record<string, unknown>;
+		expect(body.retryAfter).toBe(60);
+		expect(body.requestId).toEqual(expect.any(String));
+		expect(body.requestId).toBe(res.headers.get("X-Request-Id"));
 	});
 
 	it("never logs a rejection: a 429 is a deliberate answer, not a failure", async () => {
@@ -137,6 +144,7 @@ describe("rateLimiter", () => {
 			expect(await res.json()).toEqual({
 				error: "Too many requests",
 				code: "RATE_LIMITED",
+				retryAfter: 60,
 				requestId: "req-429-quiet",
 			});
 			expect(consoleError).not.toHaveBeenCalled();

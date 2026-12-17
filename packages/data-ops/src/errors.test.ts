@@ -119,7 +119,12 @@ describe("ErrorResponseSchema", () => {
 		},
 		{
 			name: "throttled request",
-			body: { error: "Too many requests", code: "RATE_LIMITED", requestId: "req-1" },
+			body: {
+				error: "Too many requests",
+				code: "RATE_LIMITED",
+				retryAfter: 60,
+				requestId: "req-1",
+			},
 		},
 		...[
 			{ status: 400, code: "VALIDATION" },

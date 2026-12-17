@@ -31,6 +31,12 @@ describe("App middleware wiring", () => {
 
 		expect(res.status).toBe(429);
 		expect(res.headers.get("Retry-After")).toBe("60");
+		expect(await res.json()).toEqual({
+			error: "Too many requests",
+			code: "RATE_LIMITED",
+			retryAfter: 60,
+			requestId: res.headers.get("X-Request-Id"),
+		});
 	});
 
 	it("leaves the liveness probe unmetered", async () => {
