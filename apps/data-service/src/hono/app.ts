@@ -5,7 +5,7 @@ import auth from "./handlers/auth-handlers";
 import clients from "./handlers/client-handlers";
 import health from "./handlers/health-handlers";
 import { createCorsMiddleware } from "./middleware/cors";
-import { onErrorHandler } from "./middleware/error-handler";
+import { catchNonError, onErrorHandler } from "./middleware/error-handler";
 import { rateLimiter } from "./middleware/rate-limiter";
 
 export const App = new Hono<{ Bindings: Env }>();
@@ -14,6 +14,8 @@ export const App = new Hono<{ Bindings: Env }>();
 // [A-Za-z0-9_=-]; otherwise Cloudflare's ray id, so one id finds the request in
 // both this Worker's logs and the edge's; otherwise a fresh UUID.
 App.use("*", requestId({ generator: (c) => c.req.header("cf-ray") ?? crypto.randomUUID() }));
+// `onError` gets only an `Error`; a thrown string or object comes through here instead.
+App.use("*", catchNonError);
 App.onError(onErrorHandler);
 // Thrown, not answered: `onErrorHandler` stays the only writer of error bodies,
 // so an unknown route gets `{ error, code: "NOT_FOUND", requestId }` too. A wrong

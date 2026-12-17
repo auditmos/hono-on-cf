@@ -5,7 +5,7 @@ import {
 	ErrorResponseSchema,
 	logUnhandledError,
 } from "@repo/data-ops/errors";
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -158,7 +158,7 @@ function keepPreparedHeaders(c: Context, err: HTTPException): void {
  * matched endpoint's pattern, not the URL: the last matched route (`-1`), so a
  * `*` middleware that throws logs `/clients/:id`, not its own `/*`.
  */
-function logUnexpectedFailure(c: Context, err: Error, requestId: string): void {
+function logUnexpectedFailure(c: Context, err: unknown, requestId: string): void {
 	logUnhandledError({
 		error: err,
 		requestId,
@@ -172,9 +172,10 @@ function logUnexpectedFailure(c: Context, err: Error, requestId: string): void {
  * The one place an error body is written. A service's expected failure arrives
  * as the `AppError` that `unwrap` threw; middleware throws an `AppError` or an
  * `HTTPException`; anything else is unexpected. Hono hands `onError` only
- * `Error` instances; anything else thrown propagates past it.
+ * `Error` instances; a thrown value that is not one reaches this through
+ * `catchNonError`.
  */
-export async function onErrorHandler(err: Error, c: Context) {
+export async function onErrorHandler(err: unknown, c: Context) {
 	const requestId = c.get("requestId") || "unknown";
 	c.header("x-request-id", requestId);
 
@@ -217,3 +218,19 @@ export async function onErrorHandler(err: Error, c: Context) {
 	logUnexpectedFailure(c, err, requestId);
 	return c.json({ error: "Internal server error", code: "INTERNAL", requestId }, 500);
 }
+
+/**
+ * Hono's `compose` passes `onError` only an `Error`, so anything else thrown
+ * (a string, a plain object) would skip `onErrorHandler` and reach Cloudflare's
+ * own 500, with no record. Registered right after `requestId()`, this hands such
+ * a value to `onErrorHandler`: the generic 500 and a `NonError` record. An
+ * `Error` is rethrown untouched: `onError` answers it where it was thrown.
+ */
+export const catchNonError: MiddlewareHandler = async (c, next) => {
+	try {
+		await next();
+	} catch (thrown) {
+		if (thrown instanceof Error) throw thrown;
+		c.res = await onErrorHandler(thrown, c);
+	}
+};
