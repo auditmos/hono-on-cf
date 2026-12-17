@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import auth from "./handlers/auth-handlers";
 import clients from "./handlers/client-handlers";
@@ -14,6 +15,13 @@ export const App = new Hono<{ Bindings: Env }>();
 // both this Worker's logs and the edge's; otherwise a fresh UUID.
 App.use("*", requestId({ generator: (c) => c.req.header("cf-ray") ?? crypto.randomUUID() }));
 App.onError(onErrorHandler);
+// Thrown, not answered: `onErrorHandler` stays the only writer of error bodies,
+// so an unknown route gets `{ error, code: "NOT_FOUND", requestId }` too. A wrong
+// method on a known path lands here as well: 404, not 405. `/api/auth/*` never
+// does: Better Auth answers every method and path under it.
+App.notFound(() => {
+	throw new HTTPException(404);
+});
 App.use("*", createCorsMiddleware());
 App.use("/api/auth/*", rateLimiter("RATE_LIMIT_AUTH", { windowSeconds: 60 }));
 
