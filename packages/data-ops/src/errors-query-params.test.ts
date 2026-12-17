@@ -23,7 +23,12 @@ describe("logUnhandledError redacts every query parameter", () => {
 		vi.restoreAllMocks();
 	});
 
-	type LoggedError = { name: string; message: string; stack?: string };
+	type LoggedError = {
+		name: string;
+		message: string;
+		stack?: string;
+		cause?: { name: string; message: string; code?: string };
+	};
 
 	function logAndRead(error: unknown, env: Record<string, string> = {}): LoggedError {
 		logUnhandledError({ requestId: "req-1", method: "GET", route: "/clients/:id", env, error });
@@ -93,6 +98,22 @@ describe("logUnhandledError redacts every query parameter", () => {
 		["error.name", (input) => Object.assign(new Error("x"), { name: input }), (e) => e.name],
 		["error.stack", (input) => Object.assign(new Error("x"), { stack: input }), (e) => e.stack],
 		["a thrown string", (input) => input, (e) => (e.name === "NonError" ? e.message : e)],
+		// A6: Drizzle's message holds the SQL; the database's reason is in its cause.
+		[
+			"error.cause.message",
+			(input) => new Error("x", { cause: new Error(input) }),
+			(e) => e.cause?.message,
+		],
+		[
+			"error.cause.name",
+			(input) => new Error("x", { cause: Object.assign(new Error("y"), { name: input }) }),
+			(e) => e.cause?.name,
+		],
+		[
+			"a cause that is a string",
+			(input) => new Error("x", { cause: input }),
+			(e) => e.cause?.message,
+		],
 	];
 
 	describe.each(FIELDS)("in %s", (_field, thrown, text) => {

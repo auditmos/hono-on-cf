@@ -204,9 +204,150 @@ describe("logUnhandledError", () => {
 	});
 
 	/**
+	 * Contract point 6 (2026-12-17, A6): `error.cause` is `{ name, message, code? }`,
+	 * described and redacted as the error's own `name` and `message`, `code` only
+	 * when it is a string. One level deep, no `stack`. A Drizzle query error keeps
+	 * the database's reason there: its own message holds only the SQL.
+	 */
+	describe("error.cause", () => {
+		const USERNAME = "neon_owner_7f3a";
+
+		/** What Drizzle throws when Postgres refuses the login. */
+		function failedLogin(): Error {
+			const cause = Object.assign(
+				new Error(`password authentication failed for user '${USERNAME}'`),
+				{ code: "28P01" },
+			);
+			return Object.assign(new Error("Failed query: select 1\nparams: ada@example.com"), {
+				name: "DrizzleQueryError",
+				cause,
+			});
+		}
+
+		it("logs a Drizzle query error's cause: the database's reason and its SQLSTATE", () => {
+			const error = failedLogin();
+
+			logUnhandledError({ ...context, env: { DATABASE_USERNAME: USERNAME }, error });
+
+			const record = onlyRecord();
+			expect(record.error).toEqual({
+				name: "DrizzleQueryError",
+				message: "Failed query: select 1\nparams: [redacted]",
+				stack: expect.any(String),
+				cause: {
+					name: "Error",
+					message: "password authentication failed for user '[redacted]'",
+					code: "28P01",
+				},
+			});
+			expect(JSON.stringify(record)).not.toContain(USERNAME);
+		});
+
+		it.each<[string, () => Error]>([
+			["no cause", () => new Error("x")],
+			["a cause of undefined", () => new Error("x", { cause: undefined })],
+			[
+				"a cause that cannot be read",
+				() =>
+					Object.defineProperty(new Error("x"), "cause", {
+						get() {
+							throw new Error("no cause");
+						},
+					}),
+			],
+		])("leaves out %s", (_case, makeError) => {
+			logUnhandledError({ ...context, error: makeError() });
+
+			expect(onlyRecord().error).not.toHaveProperty("cause");
+		});
+
+		it.each<[string, unknown, Record<string, unknown>]>([
+			[
+				"a string",
+				"socket hang up 12345678",
+				{ name: "NonError", message: "socket hang up [redacted]" },
+			],
+			["null", null, { name: "NonError", message: "null" }],
+			[
+				"an object with a code",
+				{ code: "28P01" },
+				{ name: "NonError", message: "[object Object]" },
+			],
+		])("logs a cause that is not an Error, %s, as NonError", (_case, cause, logged) => {
+			logUnhandledError({
+				...context,
+				env: { DATABASE_PASSWORD: "12345678" },
+				error: new Error("x", { cause }),
+			});
+
+			expect(onlyRecord().error.cause).toEqual(logged);
+		});
+
+		it.each<[string, unknown]>([
+			["a number", 28],
+			["undefined", undefined],
+			[
+				"a getter that throws",
+				{
+					get() {
+						throw new Error("no code");
+					},
+				},
+			],
+		])("leaves out a code that is %s", (kind, code) => {
+			const cause = new Error("refused");
+			if (kind === "a getter that throws") Object.defineProperty(cause, "code", code as object);
+			else Object.assign(cause, { code });
+
+			logUnhandledError({ ...context, error: new Error("x", { cause }) });
+
+			expect(onlyRecord().error.cause).toEqual({ name: "Error", message: "refused" });
+		});
+
+		it("names the cause as the error is named, and redacts its name and code", () => {
+			class UnnamedCause extends Error {}
+			const named = Object.assign(new UnnamedCause("refused"), { code: "E 12345678" });
+
+			logUnhandledError({
+				...context,
+				env: { DATABASE_PASSWORD: "12345678" },
+				error: new Error("x", { cause: named }),
+			});
+
+			expect(onlyRecord().error.cause).toEqual({
+				name: "UnnamedCause",
+				message: "refused",
+				code: "E [redacted]",
+			});
+		});
+
+		it("goes one level deep and leaves out the cause's stack", () => {
+			const inner = new Error("the socket closed");
+			const cause = new Error("connection lost", { cause: inner });
+
+			logUnhandledError({ ...context, error: new Error("x", { cause }) });
+
+			expect(onlyRecord().error.cause).toEqual({ name: "Error", message: "connection lost" });
+		});
+
+		it("logs a cause whose message cannot be read as [unreadable]", () => {
+			const cause = Object.defineProperty(new Error("x"), "message", {
+				get() {
+					throw new Error("no message");
+				},
+			});
+
+			logUnhandledError({ ...context, error: new Error("x", { cause }) });
+
+			expect(onlyRecord().error.cause).toEqual({ name: "Error", message: "[unreadable]" });
+		});
+	});
+
+	/**
 	 * The rule: whatever is thrown, the logger writes exactly one record that
-	 * parses, with `name` and `message` strings, `stack` a string or absent, and
-	 * every secret redacted, and it never throws itself. A `message` that is not
+	 * parses, with `name` and `message` strings, `stack` a string or absent,
+	 * `cause` absent or strings with no `stack`, and every secret redacted, and it
+	 * never throws itself. A `message` that is not
 	 * a string is logged as `String(value)`; one that cannot be read as
 	 * `[unreadable]`, one that cannot be converted as `[unprintable]`; a `stack`
 	 * that is not a string is left out.
@@ -228,7 +369,7 @@ describe("logUnhandledError", () => {
 			["a string holding the secret", `leaked ${SECRET}`],
 			["a getter that throws", UNREADABLE],
 		];
-		const FIELDS = ["name", "message", "stack"] as const;
+		const FIELDS = ["name", "message", "stack", "cause"] as const;
 
 		function errorWith(field: (typeof FIELDS)[number], form: unknown): Error {
 			const error = new Error(`failed with ${SECRET}`);
@@ -302,6 +443,18 @@ describe("logUnhandledError", () => {
 				}),
 			],
 			["a string holding the secret", () => `leaked ${SECRET}`],
+			["an Error whose cause is a revoked Proxy", () => new Error("x", { cause: revokedProxy() })],
+			[
+				"an Error whose cause's get trap throws",
+				() =>
+					new Error("x", {
+						cause: new Proxy(new Error(`x ${SECRET}`), {
+							get() {
+								throw new Error("trap");
+							},
+						}),
+					}),
+			],
 		];
 
 		const CASES: [string, () => unknown][] = [
@@ -334,6 +487,13 @@ describe("logUnhandledError", () => {
 				expect(typeof record.error.name).toBe("string");
 				expect(typeof record.error.message).toBe("string");
 				expect(["string", "undefined"]).toContain(typeof record.error.stack);
+				const cause = record.error.cause as Record<string, unknown> | undefined;
+				if (cause !== undefined) {
+					expect(typeof cause.name).toBe("string");
+					expect(typeof cause.message).toBe("string");
+					expect(["string", "undefined"]).toContain(typeof cause.code);
+					expect(cause).not.toHaveProperty("stack");
+				}
 				if (envName === "a secret set") expect(line).not.toContain(SECRET);
 			});
 		});

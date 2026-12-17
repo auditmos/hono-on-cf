@@ -253,27 +253,66 @@ function errorName(error: Error): string {
 	return className ?? "Error";
 }
 
+/** A cause as the record logs it (contract point 6, A6): one level deep, no `stack`. */
+interface LoggedCause {
+	name: string;
+	message: string;
+	code?: string;
+}
+
+/** The `error` of a log record: what was thrown, described and redacted. */
+interface LoggedError {
+	name: string;
+	message: string;
+	stack?: string;
+	cause?: LoggedCause;
+}
+
+/** `message` as text: `String(value)` when it is not a string, `[unreadable]` when it cannot be read. */
+function errorMessage(error: Error): string {
+	const message = readField(error, "message");
+	return message === UNREADABLE ? "[unreadable]" : toText(message);
+}
+
+/**
+ * `error.cause`, its `name` and `message` described and redacted as the
+ * error's own, its `code` only when that is a string (a Postgres SQLSTATE,
+ * which Drizzle's own message lacks). A cause that is not an `Error` is
+ * `NonError`; none, or one that cannot be read, is left out.
+ */
+function describeCause(error: Error, secrets: string[]): LoggedCause | undefined {
+	const cause = readField(error, "cause");
+	if (cause === undefined || cause === UNREADABLE) return undefined;
+	if (!isError(cause)) return { name: "NonError", message: redactLogged(toText(cause), secrets) };
+
+	const code = readField(cause, "code");
+	return {
+		name: redactLogged(errorName(cause), secrets),
+		message: redactLogged(errorMessage(cause), secrets),
+		...(typeof code === "string" ? { code: redactLogged(code, secrets) } : {}),
+	};
+}
+
 /**
  * Never throws, whatever was thrown: a `message` that is not a string is
- * logged as `String(value)`, one that cannot be read as `[unreadable]`, and a
- * `stack` that is not a string is left out. Redacted before `JSON.stringify`:
- * a secret with a `"` or `\` would no longer match once escaped.
+ * logged as `String(value)`, one that cannot be read as `[unreadable]`, a
+ * `stack` that is not a string is left out, and so is a `cause` that cannot be
+ * read. Redacted before `JSON.stringify`: a secret with a `"` or `\` would no
+ * longer match once escaped.
  */
-function describeError(
-	error: unknown,
-	secrets: string[],
-): { name: string; message: string; stack?: string } {
+function describeError(error: unknown, secrets: string[]): LoggedError {
 	if (!isError(error)) return { name: "NonError", message: redactLogged(toText(error), secrets) };
 
-	const rawMessage = readField(error, "message");
-	const message = rawMessage === UNREADABLE ? "[unreadable]" : toText(rawMessage);
+	const message = errorMessage(error);
 	const stack = readField(error, "stack");
+	const cause = describeCause(error, secrets);
 	return {
 		name: redactLogged(errorName(error), secrets),
 		message: redactLogged(message, secrets),
 		...(typeof stack === "string" && stack
 			? { stack: redact(stack, secrets, stackParamSpans(stack, message)) }
 			: {}),
+		...(cause ? { cause } : {}),
 	};
 }
 
@@ -295,11 +334,11 @@ export function redactedErrorMessage(error: unknown, env: unknown): string {
  * The one log record of an unexpected error (#66, point 6), written as a JSON
  * string, the same function saas-on-cf exports. `onError` catches the error, so
  * the Worker never records it: this line is the only trace an incident leaves.
- * It carries the correlation id, the matched route pattern and the stack, never
- * the URL, headers, cookies or body. The values of {@link SECRET_ENV_KEYS} of 8
- * or more characters (as written and percent-encoded) and a failed Drizzle
- * query's parameters become `[redacted]`; the SQL stays. `requestId` can still
- * be the caller's own `x-request-id`.
+ * It carries the correlation id, the matched route pattern, the stack and the
+ * cause's name, message and code, never the URL, headers, cookies or body. The
+ * values of {@link SECRET_ENV_KEYS} of 8 or more characters (as written and
+ * percent-encoded) and a failed Drizzle query's parameters become `[redacted]`;
+ * the SQL stays. `requestId` can still be the caller's own `x-request-id`.
  */
 export function logUnhandledError({
 	error,

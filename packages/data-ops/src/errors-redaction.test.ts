@@ -1,6 +1,11 @@
 import { logUnhandledError } from "./errors";
 
-type LoggedError = { name: string; message: string; stack?: string };
+type LoggedError = {
+	name: string;
+	message: string;
+	stack?: string;
+	cause?: { name: string; message: string; code?: string };
+};
 
 let logged: unknown[] = [];
 
@@ -173,6 +178,22 @@ describe("logUnhandledError redacts every character of every secret", () => {
 		["error.name", (input) => Object.assign(new Error("x"), { name: input }), (e) => e.name],
 		["error.stack", (input) => Object.assign(new Error("x"), { stack: input }), (e) => e.stack],
 		["a thrown string", (input) => input, (e) => (e.name === "NonError" ? e.message : e)],
+		// A6: Postgres names the login's user in the cause ("password authentication failed for user …").
+		[
+			"error.cause.message",
+			(input) => new Error("x", { cause: new Error(input) }),
+			(e) => e.cause?.message,
+		],
+		[
+			"error.cause.name",
+			(input) => new Error("x", { cause: Object.assign(new Error("y"), { name: input }) }),
+			(e) => e.cause?.name,
+		],
+		[
+			"a cause that is a string",
+			(input) => new Error("x", { cause: input }),
+			(e) => e.cause?.message,
+		],
 	];
 
 	/** `DATABASE_PASSWORD` comes before `BETTER_AUTH_SECRET` in the secret list. */
