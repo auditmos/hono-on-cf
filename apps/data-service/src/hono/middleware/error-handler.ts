@@ -94,19 +94,57 @@ function httpExceptionError(err: HTTPException, prepared: PreparedBody, status: 
 	);
 }
 
-/** Headers this answer sets itself: the body is JSON, and the request id is the request's own. */
-const ANSWER_OWN_HEADERS = new Set(["content-type", "content-length", "x-request-id"]);
+/**
+ * Prepared headers the answer never takes: the request id, which stays this
+ * request's, and the headers that describe the old body, not the JSON one sent
+ * instead. A closed list, as in tstack-on-cf: any other header is taken.
+ */
+const IGNORED_HEADERS = new Set([
+	"x-request-id",
+	"content-type",
+	"content-length",
+	"content-encoding",
+	"content-language",
+	"content-location",
+	"content-disposition",
+	"content-range",
+	"transfer-encoding",
+	"etag",
+	"last-modified",
+]);
+
+/** The values of `Vary` lists, each once whatever its case, in the order they first appear. */
+function varyValues(...lists: (string | null)[]): string[] {
+	const values = new Map<string, string>();
+	for (const list of lists) {
+		for (const item of list?.split(",") ?? []) {
+			const value = item.trim();
+			if (value && !values.has(value.toLowerCase())) values.set(value.toLowerCase(), value);
+		}
+	}
+	return [...values.values()];
+}
 
 /**
- * A prepared response's headers (e.g. `Retry-After`), but not those this answer
- * sets itself, written on the context: each `Set-Cookie` adds to those set
- * before the throw, any other name replaces the value set before it.
+ * A prepared response's headers (e.g. `Retry-After`) written on the context:
+ * every `Set-Cookie` beside those set before the throw, `Vary` values merged
+ * into its `Vary`, `IGNORED_HEADERS` left out, and any other name replacing
+ * the value set before it. `Headers` gives every name in lower case.
  */
 function keepPreparedHeaders(c: Context, err: HTTPException): void {
 	if (!err.res) return;
-	for (const [name, value] of err.res.headers) {
-		const key = name.toLowerCase();
-		if (!ANSWER_OWN_HEADERS.has(key)) c.header(name, value, { append: key === "set-cookie" });
+	const prepared = err.res.headers;
+	// Iterating yields each cookie on its own, and `c.header` would keep only the last.
+	for (const cookie of prepared.getSetCookie()) c.header("Set-Cookie", cookie, { append: true });
+	for (const [name, value] of prepared) {
+		if (name === "set-cookie" || IGNORED_HEADERS.has(name)) continue;
+		if (name !== "vary") {
+			c.header(name, value);
+			continue;
+		}
+		// `c.res` holds every header set before the throw, by `c.header` or on `c.res.headers`.
+		const vary = varyValues(c.res.headers.get("vary"), value);
+		if (vary.length) c.header("Vary", vary.join(", "));
 	}
 }
 

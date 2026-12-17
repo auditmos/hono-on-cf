@@ -291,9 +291,22 @@ const answerPrepared = async (
 	return res;
 };
 
-// The rule: every prepared header reaches the caller except the three the
-// answer sets itself; `Set-Cookie` values add up, every other name replaces the
-// value set on the context before the throw. Every row runs on both stacks.
+/** The prepared headers that describe the old body, not the JSON answer sent instead. */
+const OLD_BODY_HEADERS: [string, string][] = [
+	["Content-Encoding", "gzip"],
+	["Content-Language", "pl"],
+	["Content-Location", "/old"],
+	["Content-Disposition", 'attachment; filename="old.txt"'],
+	["Content-Range", "bytes 0-1/2"],
+	["Transfer-Encoding", "chunked"],
+	["ETag", '"abc"'],
+	["Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT"],
+];
+
+// The rule (2026-12-17, as tstack-on-cf): no prepared `X-Request-Id`, nor a
+// header of the old body (`Content-Type`, `Content-Length`, `OLD_BODY_HEADERS`);
+// `Set-Cookie` values add up; `Vary` merges (below); every other name replaces
+// the value set on the context before the throw. Every row runs on both stacks.
 describe("onErrorHandler with a prepared response's headers", () => {
 	const CONTEXT_COOKIES = [[], ["ctx=0"], ["ctx=0", "ctx2=1"]];
 	const PREPARED_COOKIES = [[], ["a=1"], ["a=1", "b=2"], ["a=1", "b=2", "c=3"]];
@@ -325,8 +338,10 @@ describe("onErrorHandler with a prepared response's headers", () => {
 		name: string;
 		context?: string;
 		prepared: string[];
-		expected: string;
+		expected: string | null;
 	}[] = [
+		...OLD_BODY_HEADERS.map(([name, value]) => ({ name, prepared: [value], expected: null })),
+		{ name: "ETag", context: '"ctx"', prepared: ['"abc"'], expected: '"ctx"' },
 		{ name: "X-Custom", prepared: ["p"], expected: "p" },
 		{ name: "X-Custom", context: "ctx", prepared: [], expected: "ctx" },
 		{ name: "X-Custom", context: "ctx", prepared: ["p"], expected: "p" },
@@ -369,6 +384,51 @@ describe("onErrorHandler with a prepared response's headers", () => {
 				code: "UNAUTHORIZED",
 				requestId: "req-headers",
 			});
+		},
+	);
+});
+
+// The rule (2026-12-17, as tstack-on-cf): a prepared `Vary` is merged into the
+// context's, each value once whatever its case, keeping the spelling and order
+// it was first seen in. Behind CORS, Hono's `cors` appends its own `Origin`
+// after the answer is written, so that stack's answers end with it.
+describe("onErrorHandler with a prepared Vary", () => {
+	const VARY_CASES: { context?: string; prepared: string[]; merged: string | null }[] = [
+		{ prepared: ["Accept"], merged: "Accept" },
+		{ prepared: [""], merged: null },
+		{ context: "Accept-Encoding", prepared: [], merged: "Accept-Encoding" },
+		{ context: "Accept-Encoding", prepared: [""], merged: "Accept-Encoding" },
+		{ context: "Accept-Encoding", prepared: ["Accept"], merged: "Accept-Encoding, Accept" },
+		{ context: "Accept-Encoding", prepared: ["*"], merged: "Accept-Encoding, *" },
+		{
+			context: "Accept-Encoding, Cookie",
+			prepared: ["accept-encoding ,Accept,, COOKIE"],
+			merged: "Accept-Encoding, Cookie, Accept",
+		},
+		{
+			context: "Accept-Encoding",
+			prepared: ["Accept", "accept"],
+			merged: "Accept-Encoding, Accept",
+		},
+	];
+	const VARY_ROWS = VARY_CASES.flatMap((row) =>
+		(["json", "text"] as const).flatMap((body) => STACKS.map((stack) => ({ ...row, body, stack }))),
+	);
+
+	it.each(VARY_ROWS)(
+		"answers Vary $merged from context $context and prepared $prepared ($body body, $stack)",
+		async ({ context, prepared, merged, body, stack }) => {
+			const res = await answerPrepared(
+				(c) => {
+					if (context !== undefined) c.header("Vary", context);
+				},
+				prepared.map((value): [string, string] => ["Vary", value]),
+				body,
+				stack,
+			);
+
+			const corsVary = merged === null ? "Origin" : `${merged}, Origin`;
+			expect(res.headers.get("vary")).toBe(stack === "with CORS" ? corsVary : merged);
 		},
 	);
 });
