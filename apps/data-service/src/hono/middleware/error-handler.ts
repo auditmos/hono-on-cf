@@ -103,13 +103,17 @@ function keepPreparedHeaders(c: Context, err: HTTPException): void {
 	}
 }
 
-/** The one `unhandled_error` record (`logUnhandledError`); `route` is the matched pattern, not the URL. */
+/**
+ * The one `unhandled_error` record (`logUnhandledError`). `route` is the
+ * matched endpoint's pattern, not the URL: the last matched route (`-1`), so a
+ * `*` middleware that throws logs `/clients/:id`, not its own `/*`.
+ */
 function logUnexpectedFailure(c: Context, err: Error, requestId: string): void {
 	logUnhandledError({
 		error: err,
 		requestId,
 		method: c.req.method,
-		route: routePath(c),
+		route: routePath(c, -1),
 		env: c.env,
 	});
 }

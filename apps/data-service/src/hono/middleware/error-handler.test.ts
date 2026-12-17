@@ -146,6 +146,30 @@ describe("onErrorHandler logging", () => {
 		return JSON.parse(args[0] as string);
 	};
 
+	// The rule: `route` is the pattern of the endpoint the request matched,
+	// wherever in the chain the error was thrown, never the `*` of a middleware.
+	it.each([
+		{ where: "an app-level * middleware", level: "app" },
+		{ where: "a * middleware inside the mounted router", level: "router" },
+	] as const)("logs the endpoint's pattern when $where throws", async ({ level }) => {
+		const app = new Hono<{ Bindings: Env }>();
+		app.use("*", requestId());
+		app.onError(onErrorHandler);
+		const clients = new Hono<{ Bindings: Env }>();
+		// Registered ahead of the endpoint, as `app.ts` registers its middleware.
+		(level === "app" ? app : clients).use("*", () => {
+			throw new Error("middleware failed");
+		});
+		clients.get("/:id", (c) => c.text("never reached"));
+		// Last: `app.route()` copies the routes the router has at that moment.
+		app.route("/clients", clients);
+
+		const res = await app.request("/clients/42");
+
+		expect(res.status).toBe(500);
+		expect(loggedRecord()).toMatchObject({ route: "/clients/:id" });
+	});
+
 	it("logs one unhandled_error record with the matched route pattern and the SQL, never its parameters", async () => {
 		const app = makeMountedApp(() => {
 			throw new Error(DB_ERROR);
