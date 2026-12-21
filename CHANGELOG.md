@@ -1,3 +1,10 @@
+## [2.0.1](https://github.com/auditmos/hono-on-cf/compare/v2.0.0...v2.0.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **template:** make a freshly initialized project pass its own checks ([71f875b](https://github.com/auditmos/hono-on-cf/commit/71f875bb25589140aeac7e2d0eaefcc67b2993dd))
+
 # [2.0.0](https://github.com/auditmos/hono-on-cf/compare/v1.17.2...v2.0.0) (2026-12-21)
 
 
