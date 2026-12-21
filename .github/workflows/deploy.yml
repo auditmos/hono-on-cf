@@ -215,16 +215,17 @@ jobs:
       # *old* version and the gate would mostly be testing what already worked.
       #
       # Exiting non-zero stops the job before promotion; the rollback step below
-      # picks it up.
+      # picks it up. `--fail-with-body` and `2>&1` keep the reason in the log: the
+      # body of an error answer, or curl's own message when nothing answered.
       - name: Readiness gate
         run: |
           set -uo pipefail
           echo "Probing $READINESS_URL, pinned to ${NEW_VERSION}"
           for attempt in $(seq 1 "$GATE_ATTEMPTS"); do
-            body=$(curl -fsS --max-time 10 "$READINESS_URL" \
-              -H "Cloudflare-Workers-Version-Overrides: ${WORKER_NAME}=\"${NEW_VERSION}\"" 2>/dev/null || true)
-            if [[ "$body" != *'"database":"connected"'* ]]; then
-              echo "✗ attempt ${attempt}/${GATE_ATTEMPTS} failed: ${body:-<no response>}" >&2
+            if ! answer=$(curl -sS --fail-with-body --max-time 10 "$READINESS_URL" \
+              -H "Cloudflare-Workers-Version-Overrides: ${WORKER_NAME}=\"${NEW_VERSION}\"" 2>&1) \
+              || [[ "$answer" != *'"database":"connected"'* ]]; then
+              echo "✗ attempt ${attempt}/${GATE_ATTEMPTS} failed: ${answer:-<empty answer>}" >&2
               echo "::error::Readiness gate failed at ${CANARY_PERCENTAGE}% — halting the rollout." >&2
               exit 1
             fi
@@ -247,9 +248,9 @@ jobs:
         run: |
           set -uo pipefail
           for attempt in $(seq 1 "$GATE_ATTEMPTS"); do
-            body=$(curl -fsS --max-time 10 "$READINESS_URL" 2>/dev/null || true)
-            if [[ "$body" != *'"database":"connected"'* ]]; then
-              echo "✗ attempt ${attempt}/${GATE_ATTEMPTS} failed after promotion: ${body:-<no response>}" >&2
+            if ! answer=$(curl -sS --fail-with-body --max-time 10 "$READINESS_URL" 2>&1) \
+              || [[ "$answer" != *'"database":"connected"'* ]]; then
+              echo "✗ attempt ${attempt}/${GATE_ATTEMPTS} failed after promotion: ${answer:-<empty answer>}" >&2
               exit 1
             fi
             echo "✓ attempt ${attempt}/${GATE_ATTEMPTS}"

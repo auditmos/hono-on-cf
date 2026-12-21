@@ -1,5 +1,10 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 
@@ -354,5 +359,72 @@ describe("the readiness gate probes the canary, not whatever answers", () => {
 		const target = guardSteps.find((step) => step.id === "target");
 		expect(target).toBeDefined();
 		expect(deploy.jobs?.guard?.outputs?.worker_name).toContain("steps.target.outputs.worker_name");
+	});
+});
+
+describe("a failed readiness check says why", () => {
+	const steps = collectSteps(readWorkflow("deploy.yml"));
+
+	/** Runs a step's own shell script, as the runner would, against the URL given. */
+	async function probe(step: string, url: string): Promise<{ status: number; log: string }> {
+		const script = steps.find((candidate) => candidate.name === step)?.run ?? "";
+		const child = spawn("bash", ["-e", "-c", script], {
+			timeout: 30_000,
+			killSignal: "SIGKILL",
+			env: {
+				...process.env,
+				READINESS_URL: url,
+				WORKER_NAME: "svc",
+				NEW_VERSION: "v1",
+				CANARY_PERCENTAGE: "10",
+				GATE_ATTEMPTS: "1",
+				GATE_INTERVAL_SECONDS: "0",
+			},
+		});
+		const [stdout, stderr, [status]] = await Promise.all([
+			text(child.stdout),
+			text(child.stderr),
+			once(child, "close"),
+		]);
+		return { status, log: stdout + stderr };
+	}
+
+	/** Serves one readiness answer for as long as `use` runs. */
+	async function answering<T>(
+		status: number,
+		database: string,
+		use: (url: string) => Promise<T>,
+	): Promise<T> {
+		const server = createServer((_request, response) => {
+			response.writeHead(status, { "content-type": "application/json" });
+			response.end(JSON.stringify({ database }));
+		}).listen(0, "127.0.0.1");
+		await once(server, "listening");
+		try {
+			return await use(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+		} finally {
+			server.close();
+		}
+	}
+
+	describe.each(["Readiness gate", "Verify the promoted version"])("%s", (step) => {
+		it("logs the status and the body of an unhealthy answer", async () => {
+			const { status, log } = await answering(503, "disconnected", (url) => probe(step, url));
+			expect(status).toBe(1);
+			expect(log).toContain('{"database":"disconnected"}');
+			expect(log).toContain("503");
+		});
+
+		it("logs why there was no answer at all", async () => {
+			// Port 9 (discard) has nothing listening, so the connection is refused.
+			const { status, log } = await probe(step, "http://127.0.0.1:9");
+			expect(status).toBe(1);
+			expect(log).toMatch(/curl: \(7\)/);
+		});
+
+		it("passes on a healthy answer, and only with a success status", async () => {
+			expect((await answering(200, "connected", (url) => probe(step, url))).status).toBe(0);
+			expect((await answering(500, "connected", (url) => probe(step, url))).status).toBe(1);
+		});
 	});
 });

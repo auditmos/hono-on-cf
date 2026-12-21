@@ -18,7 +18,7 @@ health.get("/ready", rateLimiter("RATE_LIMIT_HEALTH", { windowSeconds: 60 }), as
 	const response: ReadinessResponse = {
 		status: dbStatus === "connected" ? "ok" : "degraded",
 		env: c.env.CLOUDFLARE_ENV,
-		service: "hono-on-cf-ds",
+		service: c.env.SERVICE_NAME,
 		time: new Date().toISOString(),
 		database: dbStatus,
 	};

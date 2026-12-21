@@ -128,7 +128,7 @@ const SECRET_KEYS = [
 ];
 
 /** Plain, non-sensitive values that belong in versioned per-environment config. */
-const PLAIN_CONFIG_KEYS = ["CLOUDFLARE_ENV", "ALLOWED_ORIGINS"];
+const PLAIN_CONFIG_KEYS = ["CLOUDFLARE_ENV", "SERVICE_NAME", "ALLOWED_ORIGINS"];
 
 /** Assignment keys declared by an environment's secrets template, ignoring comments and blank lines. */
 function secretTemplateKeys(environment: Environment): string[] {
@@ -174,6 +174,11 @@ describe("Smart Placement runs the Worker near its database", () => {
 describe("configuration splits by sensitivity, not by convenience", () => {
 	it.each(ENVIRONMENTS)("declares the environment name in %s's config", async (name) => {
 		expect((await worker(name)).env?.CLOUDFLARE_ENV).toEqual({ type: "text", value: name });
+	});
+
+	it.each(ENVIRONMENTS)("declares the service name in %s's config", async (name) => {
+		const { env } = await worker(name);
+		expect(env?.SERVICE_NAME).toEqual({ type: "text", value: expect.stringMatching(/./) });
 	});
 
 	it.each(ENVIRONMENTS)("declares the allowed origins in %s's config", async (name) => {

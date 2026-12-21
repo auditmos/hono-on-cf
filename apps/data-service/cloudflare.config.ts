@@ -1,5 +1,8 @@
 import { bindings, defineConfig } from "cf/config";
 
+/** Set by `pnpm run init-project`, which looks for this exact line. */
+const projectName = "hono-on-cf";
+
 /** What every environment has in common. Each one spreads it in; nothing is inherited implicitly. */
 const shared = {
 	entrypoint: "./src/index.ts",
@@ -58,11 +61,12 @@ export default defineConfig(({ mode }) => {
 			return {
 				worker: {
 					...shared,
-					name: "hono-on-cf-ds-dev",
+					name: `${projectName}-ds-dev`,
 					// No `placement` here: the local runtime has no placement decision to make.
 					env: {
 						...secrets,
 						CLOUDFLARE_ENV: bindings.text<string>("dev"),
+						SERVICE_NAME: bindings.text<string>(projectName),
 						// Local development uses a fixed localhost allowlist, so this stays empty.
 						ALLOWED_ORIGINS: bindings.text<string>(""),
 						RATE_LIMIT_AUTH: bindings.rateLimit({ namespace: "1001", simple: authLimit }),
@@ -85,7 +89,7 @@ export default defineConfig(({ mode }) => {
 			return {
 				worker: {
 					...shared,
-					name: "hono-on-cf-ds-staging",
+					name: `${projectName}-ds-staging`,
 					// domains: ["api-staging.YOUR_DOMAIN.COM"],
 					// Every request round-trips to a single-region Postgres, so run the Worker
 					// near the database rather than near an arbitrary visitor.
@@ -93,6 +97,7 @@ export default defineConfig(({ mode }) => {
 					env: {
 						...secrets,
 						CLOUDFLARE_ENV: bindings.text<string>("staging"),
+						SERVICE_NAME: bindings.text<string>(projectName),
 						ALLOWED_ORIGINS: bindings.text<string>("https://staging.YOUR_DOMAIN.COM"),
 						RATE_LIMIT_AUTH: bindings.rateLimit({ namespace: "2001", simple: authLimit }),
 						RATE_LIMIT_HEALTH: bindings.rateLimit({ namespace: "2002", simple: healthLimit }),
@@ -114,7 +119,7 @@ export default defineConfig(({ mode }) => {
 			return {
 				worker: {
 					...shared,
-					name: "hono-on-cf-ds-production",
+					name: `${projectName}-ds-production`,
 					// domains: ["api.YOUR_DOMAIN.COM"],
 					// Every request round-trips to a single-region Postgres, so run the Worker
 					// near the database rather than near an arbitrary visitor.
@@ -122,6 +127,7 @@ export default defineConfig(({ mode }) => {
 					env: {
 						...secrets,
 						CLOUDFLARE_ENV: bindings.text<string>("production"),
+						SERVICE_NAME: bindings.text<string>(projectName),
 						ALLOWED_ORIGINS: bindings.text<string>("https://YOUR_DOMAIN.COM"),
 						RATE_LIMIT_AUTH: bindings.rateLimit({ namespace: "3001", simple: authLimit }),
 						RATE_LIMIT_HEALTH: bindings.rateLimit({ namespace: "3002", simple: healthLimit }),

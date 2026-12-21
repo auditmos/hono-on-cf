@@ -18,12 +18,20 @@ import {
 	needsCustomDomain,
 	wireCustomDomain,
 } from "./init-project";
-import { loadWorker, WORKER_CONFIG } from "./worker-config";
+import { ENVIRONMENTS, loadWorker, WORKER_CONFIG } from "./worker-config";
 
 const ROOT = join(import.meta.dirname, "..");
 const DATA_SERVICE = join(ROOT, "apps/data-service");
 const CONFIG = join(ROOT, WORKER_CONFIG);
 const shipped = readFileSync(CONFIG, "utf8");
+
+/**
+ * True in the template, false once a project has bound a domain: the hosts the script fills in
+ * are then gone, so the tests that start from them are skipped rather than failed.
+ */
+const isUnbound = (
+	await Promise.all([loadWorker(CONFIG, "staging"), loadWorker(CONFIG, "production")])
+).every(({ domains, env }) => !domains && needsCustomDomain(String(env?.ALLOWED_ORIGINS?.value)));
 
 const projects: string[] = [];
 
@@ -45,7 +53,7 @@ function projectWith(config: string): { dir: string; config: string } {
 	return { dir, config: join(dir, "cloudflare.config.ts") };
 }
 
-describe("wireCustomDomain", () => {
+describe.runIf(isUnbound)("wireCustomDomain", () => {
 	it("binds each remote environment as a custom domain, not a route pattern", async () => {
 		// Custom domains create the DNS record and certificate themselves. A route
 		// pattern needs a proxied record to already exist, or requests fail outright.
@@ -91,7 +99,9 @@ describe("wireCustomDomain", () => {
 	it("recognises the shipped template as still needing a domain", () => {
 		expect(needsCustomDomain(shipped)).toBe(true);
 	});
+});
 
+describe("isValidDomain", () => {
 	it("accepts a bare hostname and refuses anything carrying a scheme or path", () => {
 		expect(isValidDomain("example.com")).toBe(true);
 		expect(isValidDomain("my-app.co.uk")).toBe(true);
@@ -126,9 +136,9 @@ describe("checkEnvironments", () => {
 	});
 });
 
-describe("a run whose answers are piped, not typed", () => {
-	/** Runs a copy of the script on a copy of the files it edits, then closes its input. */
-	function run(input: string): SpawnSyncReturns<string> & { config: string } {
+describe.runIf(isUnbound)("a run whose answers are piped, not typed", () => {
+	/** A copy of the script and of the files it edits. */
+	function copyTemplate(): string {
 		const root = mkdtempSync(join(realpathSync(tmpdir()), "init-project-"));
 		projects.push(root);
 		const app = dirname(WORKER_CONFIG);
@@ -138,12 +148,20 @@ describe("a run whose answers are piped, not typed", () => {
 		}
 		cpSync(join(ROOT, "scripts"), join(root, "scripts"), { recursive: true });
 		symlinkSync(join(DATA_SERVICE, "node_modules"), join(root, app, "node_modules"));
+		return root;
+	}
+
+	/** Runs the copied script, then closes its input. */
+	function run(
+		input: string,
+		root = copyTemplate(),
+	): SpawnSyncReturns<string> & { root: string; config: string } {
 		const result = spawnSync(
 			join(ROOT, "node_modules/.bin/tsx"),
 			[join(root, "scripts/init-project.ts")],
 			{ input, encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" },
 		);
-		return { ...result, config: readFileSync(join(root, WORKER_CONFIG), "utf8") };
+		return { ...result, root, config: readFileSync(join(root, WORKER_CONFIG), "utf8") };
 	}
 
 	it("uses both answers when they arrive together", () => {
@@ -163,6 +181,31 @@ describe("a run whose answers are piped, not typed", () => {
 		},
 		70_000,
 	);
+
+	it("gives the project's name to the package, the Workers and the readiness response", async () => {
+		const { root } = run("my-app\nexample.com\n");
+		expect(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).name).toBe("my-app");
+		for (const environment of ENVIRONMENTS) {
+			const { name, env } = await loadWorker(join(root, WORKER_CONFIG), environment);
+			expect(name).toBe(`my-app-ds-${environment}`);
+			expect(env?.SERVICE_NAME?.value).toBe("my-app");
+		}
+	}, 70_000);
+
+	it("changes nothing on a second run, even when the answers contain the template's name", () => {
+		const first = run("hono-on-cf-demo\nhono-on-cf.example.com\n");
+		expect(first.config).toContain('domains: ["api.hono-on-cf.example.com"]');
+		const second = run("hono-on-cf-demo\n", first.root);
+		expect(second.status).toBe(0);
+		expect(second.config).toBe(first.config);
+	}, 130_000);
+
+	it("names the README step that deletes the example domain", () => {
+		const { stdout } = run("my-app\n");
+		const step = /Delete the example `client` domain.*README Step (\d+)/.exec(stdout)?.[1];
+		const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+		expect(readme).toMatch(new RegExp(`^${step}\\. .*delete the example \`client\` domain`, "m"));
+	}, 70_000);
 });
 
 describe("the configuration the script produces is deployable", () => {

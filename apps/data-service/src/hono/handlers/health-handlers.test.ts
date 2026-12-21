@@ -33,4 +33,11 @@ describe("readiness probe", () => {
 
 		expect((await readiness(floodingCaller)).status).toBe(429);
 	});
+
+	it("reports the service its configuration names", async () => {
+		const headers = { "cf-connecting-ip": "198.51.100.12" };
+		const res = await App.request("/health/ready", { headers }, { ...env, SERVICE_NAME: "my-app" });
+
+		expect(await res.json()).toMatchObject({ service: "my-app" });
+	});
 });

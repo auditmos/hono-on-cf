@@ -3,7 +3,7 @@
  * One-shot project bootstrap. Idempotent — safe to re-run.
  *
  * 1. Prompt once for kebab-case project name.
- * 2. Rename root package.json + apps/data-service/cloudflare.config.ts (skip if already renamed).
+ * 2. Set the name in root package.json + apps/data-service/cloudflare.config.ts (skip if already set).
  * 3. Warn if cloudflare.config.ts declares no Worker for staging / production.
  * 4. Create each environment's secrets file, and cf's .env, from its *.example (skip if exists).
  * 5. Print a next-steps checklist.
@@ -22,17 +22,14 @@ import {
 } from "./worker-config";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const ORIGINAL_PKG_NAME = "hono-on-cf";
 
-type RenameTarget =
-	| { file: string; mode: "package-name" }
-	| { file: string; mode: "all-occurrences"; needle: string };
+type RenameTarget = { file: string; mode: "package-name" | "project-name-constant" };
 type RenameResult = "renamed" | "skipped" | "missing";
 type CopyResult = "copied" | "skipped" | "no-template";
 
 const RENAME_TARGETS: RenameTarget[] = [
 	{ file: "package.json", mode: "package-name" },
-	{ file: WORKER_CONFIG, mode: "all-occurrences", needle: ORIGINAL_PKG_NAME },
+	{ file: WORKER_CONFIG, mode: "project-name-constant" },
 ];
 
 const REQUIRED_ENVIRONMENTS: Environment[] = ["staging", "production"];
@@ -52,7 +49,7 @@ const NEXT_STEPS = [
 	"Set BETTER_AUTH_URL to the deployed data-service URL per env.",
 	"(optional) Set CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN in apps/data-service/.env",
 	"  Only needed instead of: pnpm exec cf auth login",
-	"(optional) Delete the example `client` domain when ready — see README Step 6.",
+	"(optional) Delete the example `client` domain when ready — see README Step 7.",
 	"Run migrations: pnpm run setup && pnpm run db:generate:dev && pnpm run db:migrate:dev",
 	"Start dev: pnpm run dev:data-service",
 ];
@@ -113,9 +110,15 @@ function renamePackageJson(file: string, name: string): "renamed" | "skipped" {
 	return "renamed";
 }
 
-function renameAllOccurrences(file: string, name: string, needle: string): "renamed" | "skipped" {
+/**
+ * Sets the one constant every Worker name is built from. Replacing the old name wherever it
+ * occurs would also hit a new name or a domain that contains it, again on every run.
+ */
+function renameConstant(file: string, name: string): RenameResult {
 	const content = fs.readFileSync(file, "utf-8");
-	const replaced = content.replaceAll(needle, name);
+	const declaration = /^const projectName = ".*";$/m;
+	if (!declaration.test(content)) return "missing";
+	const replaced = content.replace(declaration, `const projectName = "${name}";`);
 	if (replaced === content) return "skipped";
 	fs.writeFileSync(file, replaced, "utf-8");
 	return "renamed";
@@ -124,8 +127,9 @@ function renameAllOccurrences(file: string, name: string, needle: string): "rena
 function applyRename(target: RenameTarget, name: string): RenameResult {
 	const file = abs(target.file);
 	if (!fs.existsSync(file)) return "missing";
-	if (target.mode === "package-name") return renamePackageJson(file, name);
-	return renameAllOccurrences(file, name, target.needle);
+	return target.mode === "package-name"
+		? renamePackageJson(file, name)
+		: renameConstant(file, name);
 }
 
 // ── custom domain ────────────────────────────────────────────────────

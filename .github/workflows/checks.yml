@@ -49,3 +49,40 @@ jobs:
 
       - name: Knip
         run: pnpm run knip
+
+  # What the template hands out: a project whose own checks pass. A test that
+  # expects the template's name or placeholder hosts passes above and fails here.
+  # Skipped in the projects themselves, where the job above covers everything.
+  new-project:
+    name: A new project passes its checks
+    if: github.repository == 'auditmos/hono-on-cf'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Initialize the project
+        run: printf 'my-app\nexample.com\n' | pnpm run init-project
+
+      # Exits non-zero while no domain is bound.
+      - name: Resolve its deploy target
+        run: pnpm exec tsx scripts/deploy-target.ts --event push --ref refs/heads/main
+
+      - name: Lint
+        run: pnpm run lint:ci
+
+      - name: Test
+        run: pnpm run test

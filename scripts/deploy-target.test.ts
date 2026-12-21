@@ -109,11 +109,11 @@ describe("resolveReadinessUrl", () => {
 		);
 	});
 
-	it("resolves nothing while the template's domains are still placeholders", async () => {
-		// The shipped template comments its domains out, so there is nothing to
+	it("resolves nothing for an environment that binds no domain", async () => {
+		// The template ships its domains commented out, so there is nothing to
 		// probe. A deploy must refuse to promote rather than promote unwatched.
-		expect(await resolveReadinessUrl(ROOT, "staging")).toBeNull();
-		expect(await resolveReadinessUrl(ROOT, "production")).toBeNull();
+		const root = makeFixture({ staging: { name: "svc-staging" } });
+		expect(await resolveReadinessUrl(root, "staging")).toBeNull();
 	});
 
 	it("ignores a route, and a domain that serves only previews", async () => {
@@ -177,9 +177,13 @@ describe("resolveWorkerName", () => {
 		expect(await resolveWorkerName(root, "production")).toBe("svc");
 	});
 
-	it("matches the name the shipped Worker actually deploys under", async () => {
-		expect(await resolveWorkerName(ROOT, "staging")).toBe("hono-on-cf-ds-staging");
-		expect(await resolveWorkerName(ROOT, "production")).toBe("hono-on-cf-ds-production");
+	it("gives each environment of this repository's own Worker a name of its own", async () => {
+		// Two environments under one name would overwrite each other's deploys.
+		const staging = await resolveWorkerName(ROOT, "staging");
+		const production = await resolveWorkerName(ROOT, "production");
+		expect(staging).toBeTruthy();
+		expect(production).toBeTruthy();
+		expect(staging).not.toBe(production);
 	});
 
 	it("resolves nothing for an environment that names no Worker", async () => {

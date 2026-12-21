@@ -9,7 +9,7 @@ Modular API template on Cloudflare Workers.
 1. Click **Use this template** on GitHub (or `gh repo create --template`).
 2. `pnpm install`.
 3. `pnpm run init-project` — prompts for a kebab-case project name and a custom domain, then:
-   - renames the Workers in `apps/data-service/cloudflare.config.ts` + root `package.json`
+   - names the project in root `package.json` and in `apps/data-service/cloudflare.config.ts`, where the name becomes part of each Worker's name and the `service` that `/health/ready` reports
    - binds `api-staging.<domain>` and `api.<domain>` as **custom domains** (which create their own DNS records and certificates, unlike route patterns) and points `ALLOWED_ORIGINS` at the same domain
    - creates each environment's secrets file, `apps/data-service/.dev.vars{,.staging,.production}`, and `apps/data-service/.env`, from the `.example` beside it
 
