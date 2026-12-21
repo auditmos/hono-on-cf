@@ -14,7 +14,7 @@ Modular API template on Cloudflare Workers.
    - creates each environment's secrets file, `apps/data-service/.dev.vars{,.staging,.production}`, and `apps/data-service/.env`, from the `.example` beside it
 
    Idempotent — re-runnable, never overwrites filled-in files. Leave the domain blank to decide later; deploys stay blocked until one is bound. The script's "Next steps" output lists every field that still needs a value.
-4. Provision a Neon database and fill in the `.dev.vars*` files created above, one per environment: `DATABASE_HOST/USERNAME/PASSWORD`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`) and `BETTER_AUTH_URL`.
+4. Provision a Neon database and fill in the `.dev.vars*` files created above, one per environment: `DATABASE_HOST/USERNAME/PASSWORD`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`) and `BETTER_AUTH_URL`. `DATABASE_HOST` is more than the host: it includes the database name and SSL mode, as in `ep-xxx.region.aws.neon.tech/neondb?sslmode=require`.
 5. Run `pnpm run setup && pnpm run db:generate:dev && pnpm run db:migrate:dev`.
 6. Start dev: `pnpm run dev:data-service` (port 8788).
 7. *(Optional, when you're done with the demo)* delete the example `client` domain: `packages/data-ops/src/client/`, `apps/data-service/src/hono/handlers/client-handlers.ts` + matching service/test. Then start modelling your own domain.
@@ -57,6 +57,10 @@ pnpm run db:studio         # Open Drizzle Studio (dev only)
 ```
 
 Replace `dev` with `staging` or `production` (except `db:studio`, which is dev-only). Each script connects with that environment's [secrets file](#secrets-files), which it reads with [dotenvx](https://dotenvx.com): install it once on your machine.
+
+Each environment has its own migrations, in `packages/data-ops/src/drizzle/migrations/<env>/`. The template ships only `dev`'s, so generate the others before their first deploy, and commit them.
+
+A deploy never runs migrations, and `GET /health/ready` does not notice a missing table: it only checks that the database answers. Migrate an environment before you deploy code that needs the change.
 
 ### Secrets files
 
@@ -130,7 +134,14 @@ Until it is configured the deploy job **skips with a notice and the workflow sta
 1. Add repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 2. Create GitHub environments `staging` and `production`, and give `production` a required reviewer.
 3. Bind a custom domain in `apps/data-service/cloudflare.config.ts` — `pnpm run init-project` prompts for one. Without it there is nothing to probe, so the pipeline refuses to deploy rather than promote a version nobody is watching.
-4. Deploy each environment once from your machine: the pipeline shares traffic with the version already serving and rolls back to it, so it needs a first one. Fill in `.dev.vars.staging` and `.dev.vars.production`, then run this in `apps/data-service`:
+4. Deploy each environment once from your machine: the pipeline shares traffic with the version already serving and rolls back to it, so it needs a first one. Fill in `.dev.vars.staging` and `.dev.vars.production`, then create the tables from the repository root:
+
+   ```bash
+   pnpm run db:generate:staging && pnpm run db:migrate:staging
+   pnpm run db:generate:production && pnpm run db:migrate:production
+   ```
+
+   Then deploy from `apps/data-service`:
 
    ```bash
    pnpm exec cf auth login
@@ -140,7 +151,7 @@ Until it is configured the deploy job **skips with a notice and the workflow sta
 
    Instead of signing in, you can set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in `apps/data-service/.env`. A token there takes precedence over the login. `cf` does not read a `.env` in the repository root.
 
-   Stop if the build warns about a secret left empty: the deploy uploads it anyway, and that Worker answers every request with an error. Then check that `GET /health/ready` answers `"database":"connected"`.
+   Stop if the build warns about a secret left empty: the deploy uploads it anyway, and that Worker answers every request with an error. Then check that `GET /health/ready` answers `"database":"connected"`. A new custom domain can take a few minutes to get its certificate, so an HTTPS error right after the first deploy usually clears by itself.
 
    Never run it for an environment that is already live: `cf deploy` moves all traffic at once, without the canary and the readiness gate.
 

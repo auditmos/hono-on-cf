@@ -4,6 +4,7 @@
 #
 # Put a value that contains a $ in single quotes: the db scripts expand $NAME otherwise.
 
+# With the database name and SSL mode: ep-xxx.region.aws.neon.tech/neondb?sslmode=require
 DATABASE_HOST=
 DATABASE_USERNAME=
 DATABASE_PASSWORD=
