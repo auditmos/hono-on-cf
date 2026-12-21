@@ -1,3 +1,10 @@
+## [2.0.2](https://github.com/auditmos/hono-on-cf/compare/v2.0.1...v2.0.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **clients:** page the list in a fixed order and refuse a fractional limit ([cf2a9a4](https://github.com/auditmos/hono-on-cf/commit/cf2a9a456491a351a542209466e93ef4877e8964))
+
 ## [2.0.1](https://github.com/auditmos/hono-on-cf/compare/v2.0.0...v2.0.1) (2026-12-21)
 
 
