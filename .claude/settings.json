@@ -1,29 +1,4 @@
 {
-  "permissions": {
-    "allow": [
-      "Bash(tail:*)",
-      "Bash(cat:*)",
-      "Bash(grep:*)",
-      "Bash(find:*)",
-      "Bash(awk:*)",
-      "Bash(ls:*)",
-      "WebFetch(domain:hono.dev/docs/getting-started/cloudflare-workers)",
-      "WebFetch(domain:better-auth.com/docs/introduction)",
-      "WebFetch(domain:pnpm.io/workspaces)",
-      "WebFetch(domain:orm.drizzle.team/docs/overview)",
-      "WebFetch(domain:neon.com/docs/introduction)",
-      "WebFetch(domain:developers.cloudflare.com/directory)",
-      "mcp__ide__getDiagnostics",
-      "Bash(pnpm types:*)",
-      "Bash(pnpm lint:*)",
-      "Bash(pnpm view:*)"
-    ],
-    "deny": [
-      "Bash(rm -rf:*)",
-      "Read(./.env)",
-      "Read(./.env.*)"
-    ]
-  },
   "hooks": {
     "PreToolUse": [
       {
@@ -31,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "FILE=$(cat - | jq -r '.tool_input.file_path') && case \"$FILE\" in */auth-schema.ts) echo 'BLOCKED: auto-generated. Edit config/auth.ts then run pnpm better-auth:generate.' >&2; exit 2;; */worker-configuration.d.ts) echo 'BLOCKED: auto-generated. Edit wrangler.jsonc or env files then run pnpm run cf-typegen.' >&2; exit 2;; esac"
+            "command": "FILE=$(cat - | jq -r '.tool_input.file_path') && case \"$FILE\" in */auth-schema.ts) echo 'BLOCKED: auto-generated. Edit packages/data-ops/config/auth.ts then run pnpm --filter data-ops better-auth:generate.' >&2; exit 2;; */worker-configuration.d.ts) echo 'BLOCKED: auto-generated. Edit wrangler.jsonc or the .vars files then run pnpm --filter data-service cf-typegen.' >&2; exit 2;; esac"
           }
         ]
       }
@@ -48,22 +23,51 @@
       }
     ]
   },
-  "enabledPlugins": {
-    "ask@brainstormer": true,
-    "blueprint@brainstormer": true,
-    "carve@brainstormer": true,
-    "dispatch@brainstormer": true,
-    "lean@brainstormer": true,
-    "tdd@brainstormer": true,
-    "brainstorm@brainstormer": true
-  },
-  "extraKnownMarketplaces": {
-    "brainstormer": {
-      "source": {
-        "source": "github",
-        "repo": "auditmos/brainstormer"
-      },
-      "autoUpdate": true
-    }
+  "permissions": {
+    "allow": [
+      "Bash(tail:*)",
+      "Bash(cat:*)",
+      "Bash(grep:*)",
+      "Bash(find:*)",
+      "Bash(ls:*)",
+      "WebFetch(domain:hono.dev)",
+      "WebFetch(domain:developers.cloudflare.com)",
+      "WebFetch(domain:better-auth.com)",
+      "WebFetch(domain:orm.drizzle.team)",
+      "WebFetch(domain:neon.com)",
+      "WebFetch(domain:pnpm.io)",
+      "mcp__ide__getDiagnostics",
+      "Bash(pnpm types:*)",
+      "Bash(pnpm run types *)",
+      "Bash(pnpm lint:*)",
+      "Bash(pnpm run lint *)",
+      "Bash(pnpm lint:ci)",
+      "Bash(pnpm run lint:ci)",
+      "Bash(pnpm test *)",
+      "Bash(pnpm run test *)",
+      "Bash(pnpm vitest *)",
+      "Bash(pnpm check:docs)",
+      "Bash(pnpm run check:docs)",
+      "Bash(pnpm check:runtime-types)",
+      "Bash(pnpm run check:runtime-types)",
+      "Bash(pnpm knip)",
+      "Bash(pnpm run knip)",
+      "Bash(pnpm view:*)",
+      "Bash(pnpm install)",
+      "Bash(pnpm --filter data-service cf-typegen)",
+      "Bash(gh repo view *)",
+      "Bash(gh issue list *)",
+      "Bash(gh issue view *)",
+      "Bash(gh label list *)"
+    ],
+    "deny": [
+      "Bash(rm -rf:*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(!**/.env.example)",
+      "Read(**/.dev.vars)",
+      "Read(**/.*.vars)",
+      "Read(!**/.example.vars)"
+    ]
   }
 }
