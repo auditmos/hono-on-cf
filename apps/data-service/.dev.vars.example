@@ -1,0 +1,12 @@
+# Secrets for local development, copied to .dev.vars. The local Worker and the db:*:dev
+# scripts read them. Plain configuration (CLOUDFLARE_ENV, ALLOWED_ORIGINS) lives in
+# cloudflare.config.ts, so a change to it is reviewable in a diff.
+#
+# Put a value that contains a $ in single quotes: the db scripts expand $NAME otherwise.
+
+DATABASE_HOST=
+DATABASE_USERNAME=
+DATABASE_PASSWORD=
+
+BETTER_AUTH_SECRET=change-me-to-a-random-secret
+BETTER_AUTH_URL=http://localhost:8788

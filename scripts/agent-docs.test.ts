@@ -40,6 +40,13 @@ describe("agent-facing docs describe only what exists", () => {
 		}
 	});
 
+	it("are AGENTS.md files alone, with no CLAUDE.md to hide them", () => {
+		// Claude Code skips AGENTS.md wherever a CLAUDE.md sits beside or above it.
+		for (const dir of [".", ".claude", "apps/data-service", "packages/data-ops"]) {
+			expect(existsSync(join(ROOT, dir, "CLAUDE.md")), `${dir}/CLAUDE.md`).toBe(false);
+		}
+	});
+
 	it("keep the deleted-feature rule files gone", () => {
 		for (const rule of [
 			".claude/rules/data-service/durable-objects.md",
@@ -137,6 +144,14 @@ describe("deployment documentation describes the pipeline, not a local command",
 			const content = read(doc);
 			for (const command of SUPERSEDED) {
 				expect(content, `${doc} still documents "${command}"`).not.toContain(command);
+			}
+		}
+	});
+
+	it("shows `cf deploy` only as the first deploy, which brings the secrets", () => {
+		for (const doc of DEPLOY_DOCS) {
+			for (const command of read(doc).match(/cf deploy --mode[^\n`]*/g) ?? []) {
+				expect(command, doc).toContain("--secrets-file");
 			}
 		}
 	});

@@ -2,7 +2,8 @@
 	"$schema": "https://unpkg.com/knip@6/schema.json",
 	"workspaces": {
 		".": {
-			"entry": ["scripts/*.ts", "taze.config.ts"]
+			"entry": ["scripts/*.ts", "taze.config.ts"],
+			"ignoreBinaries": ["jq"]
 		},
 		"packages/data-ops": {
 			"entry": ["src/*/index.ts", "src/auth/*.ts", "config/auth.ts", "drizzle-*.config.ts"],

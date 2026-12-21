@@ -25,7 +25,7 @@ describe("test runtimes", () => {
 		expect(config).toMatch(/cloudflareTest\(/);
 		// Bindings must come from the committed Worker config, so the limits the
 		// suite asserts against are the limits that ship.
-		expect(config).toMatch(/configPath:\s*"\.\/wrangler\.jsonc"/);
+		expect(config).toMatch(/cloudflareTest\(\{ config: true \}\)/);
 	});
 
 	it("keeps the data-layer suite in Node", () => {

@@ -23,7 +23,7 @@ Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ig
 
 ## Cloudflare
 
-- Configure Workers in `wrangler.jsonc`, never `wrangler.toml`
+- Configure Workers in `cloudflare.config.ts`, never in a Wrangler file; run them with `cf`, never `wrangler`
 
 ## Bug Fix Workflow
 

@@ -1,47 +1,65 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { execFileSync, type SpawnSyncReturns, spawnSync } from "node:child_process";
 import {
-	checkWranglerEnvs,
+	cpSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	checkEnvironments,
 	isValidDomain,
 	needsCustomDomain,
 	wireCustomDomain,
 } from "./init-project";
+import { loadWorker, WORKER_CONFIG } from "./worker-config";
 
 const ROOT = join(import.meta.dirname, "..");
-const WRANGLER = join(ROOT, "apps/data-service/wrangler.jsonc");
+const DATA_SERVICE = join(ROOT, "apps/data-service");
+const CONFIG = join(ROOT, WORKER_CONFIG);
+const shipped = readFileSync(CONFIG, "utf8");
 
-type WranglerEnv = {
-	name?: string;
-	routes?: Array<{ pattern?: string; custom_domain?: boolean; zone_name?: string }>;
-	vars?: Record<string, string>;
-};
+const projects: string[] = [];
 
-function parse(content: string): { env?: Record<string, WranglerEnv> } {
-	const { config, error } = ts.parseConfigFileTextToJson("wrangler.jsonc", content);
-	if (error) throw new Error(ts.flattenDiagnosticMessageText(error.messageText, " "));
-	return config as { env?: Record<string, WranglerEnv> };
+afterEach(() => {
+	for (const project of projects.splice(0)) rmSync(project, { recursive: true, force: true });
+});
+
+/** The Worker project with another config, kept apart so its build output is its own. */
+function projectWith(config: string): { dir: string; config: string } {
+	const dir = mkdtempSync(join(tmpdir(), "init-project-"));
+	projects.push(dir);
+	for (const linked of ["node_modules", "src"]) {
+		symlinkSync(join(DATA_SERVICE, linked), join(dir, linked));
+	}
+	for (const copied of ["package.json", "tsconfig.json", "vite.config.mts"]) {
+		cpSync(join(DATA_SERVICE, copied), join(dir, copied));
+	}
+	writeFileSync(join(dir, "cloudflare.config.ts"), config, "utf8");
+	return { dir, config: join(dir, "cloudflare.config.ts") };
 }
 
 describe("wireCustomDomain", () => {
-	const shipped = readFileSync(WRANGLER, "utf8");
-
-	it("binds each remote environment as a custom domain, not a route pattern", () => {
+	it("binds each remote environment as a custom domain, not a route pattern", async () => {
 		// Custom domains create the DNS record and certificate themselves. A route
 		// pattern needs a proxied record to already exist, or requests fail outright.
-		const { env } = parse(wireCustomDomain(shipped, "example.com"));
-		expect(env?.staging?.routes).toEqual([
-			{ pattern: "api-staging.example.com", custom_domain: true },
-		]);
-		expect(env?.production?.routes).toEqual([{ pattern: "api.example.com", custom_domain: true }]);
+		const { config } = projectWith(wireCustomDomain(shipped, "example.com"));
+		expect((await loadWorker(config, "staging")).domains).toEqual(["api-staging.example.com"]);
+		expect((await loadWorker(config, "production")).domains).toEqual(["api.example.com"]);
 	});
 
-	it("points allowed origins at the same domain", () => {
-		const { env } = parse(wireCustomDomain(shipped, "example.com"));
-		expect(env?.staging?.vars?.ALLOWED_ORIGINS).toBe("https://staging.example.com");
-		expect(env?.production?.vars?.ALLOWED_ORIGINS).toBe("https://example.com");
+	it("points allowed origins at the same domain", async () => {
+		const { config } = projectWith(wireCustomDomain(shipped, "example.com"));
+		const origins = async (environment: "staging" | "production") =>
+			(await loadWorker(config, environment)).env?.ALLOWED_ORIGINS?.value;
+		expect(await origins("staging")).toBe("https://staging.example.com");
+		expect(await origins("production")).toBe("https://example.com");
 	});
 
 	it("leaves no placeholder host anywhere in the config", () => {
@@ -56,13 +74,9 @@ describe("wireCustomDomain", () => {
 
 	it("indents what it uncomments with the tabs the rest of the file uses", () => {
 		const wired = wireCustomDomain(shipped, "example.com");
-		const routeLines = wired
-			.split("\n")
-			.filter((line) => /"(routes|pattern|custom_domain)"/.test(line));
-		expect(routeLines).not.toEqual([]);
-		// Tabs only. A block comment's ` *` continuation lines legitimately start
-		// with a space, so this looks at the lines the function itself produced.
-		for (const line of routeLines) expect(line).not.toMatch(/^\t* /);
+		const domainLines = wired.split("\n").filter((line) => /^\s*domains:/.test(line));
+		expect(domainLines).toHaveLength(2);
+		for (const line of domainLines) expect(line).toMatch(/^\t+domains: /);
 	});
 
 	it("never overwrites a domain someone has already filled in", () => {
@@ -88,48 +102,90 @@ describe("wireCustomDomain", () => {
 	});
 });
 
-describe("checkWranglerEnvs", () => {
-	const shipped = readFileSync(WRANGLER, "utf8");
-
-	it("accepts the config the template ships with", () => {
-		// The allowed-origins values contain `https://`, and a comment stripper
-		// built from a regular expression cuts those in half — which made the
-		// verify step report a parse failure on a perfectly valid config.
-		expect(checkWranglerEnvs(WRANGLER, ["staging", "production"])).toEqual([]);
+describe("checkEnvironments", () => {
+	it("accepts the config the template ships with", async () => {
+		expect(await checkEnvironments(CONFIG, ["staging", "production"])).toEqual([]);
 	});
 
-	it("accepts a config whose domain has been wired", () => {
-		expect(checkWranglerEnvs(WRANGLER, ["staging", "production"])).toEqual([]);
-		expect(wireCustomDomain(shipped, "example.com")).not.toContain("YOUR_DOMAIN");
+	it("accepts a config whose domain has been wired", async () => {
+		const { config } = projectWith(wireCustomDomain(shipped, "example.com"));
+		expect(await checkEnvironments(config, ["staging", "production"])).toEqual([]);
 	});
 
-	it("reports an environment the config does not declare", () => {
-		expect(checkWranglerEnvs(WRANGLER, ["preview"])).toEqual([`${WRANGLER}: missing env.preview`]);
+	it("reports an environment the config does not declare", async () => {
+		const { config } = projectWith(shipped.replace('case "production":', 'case "live":'));
+		const issues = await checkEnvironments(config, ["staging", "production"]);
+		expect(issues).toHaveLength(1);
+		expect(issues[0]).toContain("production");
+		expect(issues[0]).toContain('Unknown mode "production"');
+	});
+
+	it("reports a config that is not there", async () => {
+		const missing = join(ROOT, "apps/none/cloudflare.config.ts");
+		expect(await checkEnvironments(missing, ["staging"])).toEqual([`${missing}: file not found`]);
 	});
 });
 
-describe("the configuration the script produces is deployable", () => {
-	// Placeholder-free is not the same as valid. This bundles the wired config
-	// with the command the deploy pipeline issues, so a substitution that
-	// produced malformed JSONC fails here rather than on someone's first deploy.
-	it("dry-runs cleanly once a domain is bound", () => {
-		const wired = wireCustomDomain(readFileSync(WRANGLER, "utf8"), "example.com");
-		const probe = join(ROOT, "apps/data-service/wrangler.init-probe.jsonc");
-		writeFileSync(probe, wired, "utf8");
-		try {
-			for (const environment of ["staging", "production"]) {
-				execFileSync(
-					join(ROOT, "apps/data-service/node_modules/.bin/wrangler"),
-					["versions", "upload", "--dry-run", "--env", environment, "-c", probe],
-					{
-						cwd: join(ROOT, "apps/data-service"),
-						stdio: "pipe",
-						env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" },
-					},
-				);
-			}
-		} finally {
-			rmSync(probe, { force: true });
+describe("a run whose answers are piped, not typed", () => {
+	/** Runs a copy of the script on a copy of the files it edits, then closes its input. */
+	function run(input: string): SpawnSyncReturns<string> & { config: string } {
+		const root = mkdtempSync(join(realpathSync(tmpdir()), "init-project-"));
+		projects.push(root);
+		const app = dirname(WORKER_CONFIG);
+		mkdirSync(join(root, app), { recursive: true });
+		for (const file of ["package.json", join(app, "package.json"), WORKER_CONFIG]) {
+			cpSync(join(ROOT, file), join(root, file));
 		}
-	}, 180_000);
+		cpSync(join(ROOT, "scripts"), join(root, "scripts"), { recursive: true });
+		symlinkSync(join(DATA_SERVICE, "node_modules"), join(root, app, "node_modules"));
+		const result = spawnSync(
+			join(ROOT, "node_modules/.bin/tsx"),
+			[join(root, "scripts/init-project.ts")],
+			{ input, encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" },
+		);
+		return { ...result, config: readFileSync(join(root, WORKER_CONFIG), "utf8") };
+	}
+
+	it("uses both answers when they arrive together", () => {
+		const { status, stdout, config } = run("my-app\nexample.com\n");
+		expect(stdout).toContain('Project "my-app" initialized');
+		expect(config).toContain('domains: ["api.example.com"]');
+		expect(status).toBe(0);
+	}, 70_000);
+
+	it.each(["my-app\n", "my-app"])(
+		"finishes, with the domain skipped, when the input ends after the name: %j",
+		(input) => {
+			const { status, stdout, config } = run(input);
+			expect(stdout).toContain('Project "my-app" initialized');
+			expect(needsCustomDomain(config)).toBe(true);
+			expect(status).toBe(0);
+		},
+		70_000,
+	);
+});
+
+describe("the configuration the script produces is deployable", () => {
+	// Placeholder-free is not the same as valid. This bundles the wired config with
+	// the commands the deploy pipeline issues, so a substitution that broke the file
+	// fails here rather than on someone's first deploy.
+	it.each(["staging", "production"] as const)(
+		"dry-runs cleanly for %s once a domain is bound",
+		(environment) => {
+			const { dir } = projectWith(wireCustomDomain(shipped, "example.com"));
+			for (const args of [
+				["build", "--mode", environment],
+				["workers", "versions", "create", "--prebuilt", "--dry-run"],
+			]) {
+				execFileSync(join(dir, "node_modules/.bin/cf"), args, {
+					cwd: dir,
+					stdio: "pipe",
+					timeout: 60_000,
+					killSignal: "SIGKILL",
+					env: { ...process.env, CF_SEND_TELEMETRY: "false", CI: "1" },
+				});
+			}
+		},
+		180_000,
+	);
 });

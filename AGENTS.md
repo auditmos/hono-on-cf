@@ -9,7 +9,7 @@ Monorepo: Hono API on Cloudflare Workers.
 | `packages/data-ops` | Shared DB layer (Drizzle, Zod, Better Auth) |
 | `apps/data-service` | REST API (Hono on CF Workers) |
 
-Each has its own `AGENTS.md` with package-specific patterns (`CLAUDE.md` symlinks to `AGENTS.md`).
+Each has its own `AGENTS.md` with package-specific patterns. Every coding agent reads these files; never add a `CLAUDE.md`, because Claude Code then reads that instead.
 
 ## Architecture
 
@@ -53,6 +53,8 @@ Deploys run in CI (`.github/workflows/deploy.yml`), never from a local command �
 - Every deploy uploads a version, canaries 10% of traffic, gates on `GET /health/ready` pinned to that version, then promotes to 100%. A failed gate halts and rolls back.
 - Absent `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` the job skips with a notice and stays green.
 - An environment binding no custom domain cannot be probed, so the pipeline refuses it rather than deploying blind.
+- An environment that was never deployed has no version to share traffic with or roll back to: deploy it once by hand, with its secrets (see Enabling deploys in `README.md`).
+- Workers are configured in `cloudflare.config.ts` and run with the `cf` CLI. There is no Wrangler config, and a test fails if one appears.
 
 ## Rules
 
@@ -61,7 +63,7 @@ Cross-cutting rules in `.claude/rules/` (always loaded unless a path scope is no
 - [Error Handling](.claude/rules/error-handling.md) — the error contract across both packages: classes, the one renderer, what is logged and redacted
 - [Deep Modules](.claude/rules/deep-modules.md) — module boundaries, where new files belong
 - [Atomic Imports](.claude/rules/atomic-imports.md) — add a symbol in the same edit as its first use, to survive the lint auto-fix
-- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md) — hostname separation, custom domains, SSL/TLS, CI deploys; loads with `wrangler.jsonc`, workflows and deploy scripts
+- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md) — hostname separation, custom domains, SSL/TLS, CI deploys; loads with `cloudflare.config.ts`, workflows and deploy scripts
 
 Package-specific rules live under `.claude/rules/data-ops/` and `.claude/rules/data-service/` — see [llms.txt](./llms.txt) for the full index.
 

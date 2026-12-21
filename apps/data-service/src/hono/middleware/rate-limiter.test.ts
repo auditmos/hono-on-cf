@@ -4,7 +4,7 @@ import { requestId } from "hono/request-id";
 import { onErrorHandler } from "./error-handler";
 import { rateLimiter } from "./rate-limiter";
 
-// The dev environment in wrangler.jsonc configures RATE_LIMIT_AUTH at 20 requests
+// The dev environment in cloudflare.config.ts configures RATE_LIMIT_AUTH at 20 requests
 // per 60s. Every assertion below drives that real binding — there is no stub in
 // the path, so the numbers here are the platform's, not a test author's choice.
 const AUTH_LIMIT = 20;

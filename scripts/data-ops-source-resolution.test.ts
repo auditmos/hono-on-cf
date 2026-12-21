@@ -13,7 +13,7 @@ function read(relPath: string): string {
 }
 
 function readJsonc<T>(relPath: string): T {
-	// tsconfig/wrangler configs carry comments, so parse them the way tsc does.
+	// tsconfig files carry comments, so parse them the way tsc does.
 	const { config, error } = ts.parseConfigFileTextToJson(relPath, read(relPath));
 	if (error)
 		throw new Error(`${relPath}: ${ts.flattenDiagnosticMessageText(error.messageText, " ")}`);

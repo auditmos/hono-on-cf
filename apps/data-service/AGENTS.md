@@ -61,7 +61,7 @@ clients.post("/", requireAuth(), validate("json", ClientCreateRequestSchema), ha
 
 **Service Bindings:** RPC methods on `WorkerEntrypoint` bypass HTTP entirely — no `requireAuth()` needed on them. Only `fetch()` goes through Hono middleware.
 
-**Auth routes** (`/api/auth/*`) already have `rateLimiter("RATE_LIMIT_AUTH", { windowSeconds: 60 })` applied in `app.ts` — don't add again. The middleware names a binding; the actual limit lives in `wrangler.jsonc` under `ratelimits`, per environment.
+**Auth routes** (`/api/auth/*`) already have `rateLimiter("RATE_LIMIT_AUTH", { windowSeconds: 60 })` applied in `app.ts` — don't add again. The middleware names a binding; the actual limit lives in `cloudflare.config.ts` as a `bindings.rateLimit()`, per environment.
 
 </important>
 
@@ -71,7 +71,7 @@ clients.post("/", requireAuth(), validate("json", ClientCreateRequestSchema), ha
 pnpm run dev                # local dev server (port 8788)
 ```
 
-Deployment is CI-only — see the Deployment section of the root `AGENTS.md`. This package intentionally has no `deploy` script: a local `wrangler deploy` replaces the running Worker in place, skipping the versioned upload, the canary and the readiness gate the pipeline is built around.
+Deployment is CI-only — see the Deployment section of the root `AGENTS.md`. This package intentionally has no `deploy` script: a local `cf deploy` replaces the running Worker in place, skipping the versioned upload, the canary and the readiness gate the pipeline is built around.
 
 ## Testing
 
@@ -79,7 +79,7 @@ Deployment is CI-only — see the Deployment section of the root `AGENTS.md`. Th
 pnpm run test               # vitest run, inside workerd
 ```
 
-This suite runs in the Workers runtime (`vitest.config.mts` wires `cloudflareTest()` from `@cloudflare/vitest-plugin`), not Node. Bindings are the real ones from `wrangler.jsonc`'s dev environment — `import { env } from "cloudflare:workers"` and use them directly rather than stubbing. Rate-limit assertions therefore track whatever `ratelimits` says, so changing a limit there changes what the tests enforce.
+This suite runs in the Workers runtime (`vitest.config.mts` wires `cloudflareTest()` from `@cloudflare/vitest-plugin`), not Node. Bindings are the real ones from the `dev` configuration in `cloudflare.config.ts` (Vitest evaluates it as mode `test`) — `import { env } from "cloudflare:workers"` and use them directly rather than stubbing. Rate-limit assertions therefore track whatever `bindings.rateLimit()` says there, so changing a limit there changes what the tests enforce.
 
 Everything runs locally: no credentials, no network, no container runtime. `.dev.vars` is loaded when present but nothing in the suite depends on it.
 
@@ -87,25 +87,27 @@ Everything runs locally: no credentials, no network, no container runtime. `.dev
 
 Split by sensitivity, not by convenience.
 
-**Versioned config** — `wrangler.jsonc`, under `env.<name>.vars`, so a change is reviewable in the pull request that makes it:
+**Versioned config** — `bindings.text()` in `cloudflare.config.ts`, per environment, so a change is reviewable in the pull request that makes it:
 - `CLOUDFLARE_ENV` - dev | staging | production
 - `ALLOWED_ORIGINS` - comma-separated origins (staging/production; dev uses a fixed localhost list)
 
-**Secrets** — `.dev.vars` (local) or pushed with `./sync-secrets.sh <env>` (remote), never committed:
+**Secrets** — `.dev.vars` locally, `.dev.vars.staging` and `.dev.vars.production` for a first deploy, and on each deployed Worker, never committed. The `db:*` scripts read the same files:
 - `DATABASE_HOST`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`
 - `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` - Better Auth config
 
-`sync-secrets.sh` pushes the whole file in one `wrangler secret bulk` call and refuses any key that belongs in versioned config.
+`cloudflare.config.ts` names each of them with `bindings.secret()`, never a value. An upload fails while one is not set on the Worker, so a forgotten secret stops the rollout instead of surfacing as a 500. An empty one uploads, so `src/index.ts` refuses to start on it outside `dev`; locally the dev server only warns.
 
-The error log redacts the values of `SECRET_ENV_KEYS` (`packages/data-ops/src/errors.ts`), which must equal the keys of `.example.vars`: a new secret goes in both, or `src/hono/middleware/error-handler.test.ts` fails.
+An environment's first deploy uploads them from `.dev.vars.<env>` with `--secrets-file`; after that, change one with `pnpm exec cf workers secrets update <NAME> --worker <worker> --type secret_text`. Both are in the root `README.md`, under Enabling deploys and Changing a secret. Give a new secret to every deployed Worker before merging the code that declares it.
 
-After editing `env.<name>.vars`, run `pnpm run cf-typegen`. Wrangler types the dev environment's vars as literals, which `service-bindings.d.ts` widens back to `string` — the same code runs in every environment.
+The error log redacts the values of `SECRET_ENV_KEYS` (`packages/data-ops/src/errors.ts`), which must equal the keys of every `.dev.vars*.example`: a new secret goes there and in `cloudflare.config.ts`, or `scripts/worker-config.test.ts` or `src/hono/middleware/error-handler.test.ts` fails.
 
-The same applies to `compatibility_date` and `compatibility_flags`: they decide which runtime types get generated, so changing one without regenerating leaves the Worker compiling against a runtime it no longer targets. `pnpm run check:runtime-types` fails the build on that gap, in CI and locally.
+`Env` is inferred from `cloudflare.config.ts`, so a new binding is typed as soon as it is declared. Declare text as `bindings.text<string>(…)`: without the type argument it is typed as the literal value of one environment, while the same code runs in every one.
+
+What does need `pnpm run cf-typegen` is a change to `compatibilityDate` or `compatibilityFlags`: they decide which runtime types get generated, so changing one without regenerating leaves the Worker compiling against a runtime it no longer targets. `pnpm run check:runtime-types` fails the build on that gap, in CI and locally.
 
 ## Placement
 
-`staging` and `production` run with `"placement": { "mode": "smart" }` so the Worker runs near the single-region Postgres rather than near an arbitrary visitor. `dev` is excluded — the local runtime has no placement decision to make.
+`staging` and `production` run with `placement: { mode: "smart" }` so the Worker runs near the single-region Postgres rather than near an arbitrary visitor. `dev` is excluded — the local runtime has no placement decision to make.
 
 ## Don't
 

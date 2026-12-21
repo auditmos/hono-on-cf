@@ -17,7 +17,7 @@ Env vars, secrets, testing and deployment are in this package's `AGENTS.md`; thi
 
 - Module-level state lives as long as the isolate, not the request: keep it to the DB and auth singletons, and never store per-request data there
 - Use `ctx.waitUntil()` for work that may finish after the response
-- CPU time: Workers Paid defaults to 30 s per request, raisable to 5 min with `limits.cpu_ms`
+- CPU time: Workers Paid defaults to 30 s per request, raisable to 5 min with `limits.cpuMs`
 
 ## Tests and Deploys
 

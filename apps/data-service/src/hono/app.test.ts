@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { App } from "./app";
 
-// wrangler.jsonc, dev environment: RATE_LIMIT_AUTH is 20 requests per 60s.
+// cloudflare.config.ts, dev environment: RATE_LIMIT_AUTH is 20 requests per 60s.
 const AUTH_LIMIT = 20;
 
 // Auth is never initialized here, so the handler behind the limiter fails with a

@@ -72,7 +72,7 @@ export function unwrap<T>(result: Result<T>): T {
 }
 
 /**
- * The keys of data-service's `.example.vars` ("Secrets only"), which its
+ * The keys of data-service's `.dev.vars.example`, which its
  * `error-handler.test.ts` holds this list equal to. No caller passes a secret
  * into an error, but a driver can echo the credential it was handed back
  * inside its message, and that message is logged.

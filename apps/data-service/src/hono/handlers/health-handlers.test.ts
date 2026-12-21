@@ -8,7 +8,7 @@ import { App } from "../app";
 // survive before a limit sized for humans turns monitoring into false alerts.
 const MONITORING_POLLS_PER_MINUTE = 60;
 
-// wrangler.jsonc, dev environment: RATE_LIMIT_HEALTH is 300 requests per 60s.
+// cloudflare.config.ts, dev environment: RATE_LIMIT_HEALTH is 300 requests per 60s.
 const HEALTH_LIMIT = 300;
 
 const readiness = (ip: string) =>

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveDeployEnvironment, resolveReadinessUrl, resolveWorkerName } from "./deploy-target";
 
@@ -14,13 +14,20 @@ afterEach(() => {
 	for (const fixture of fixtures.splice(0)) rmSync(fixture, { recursive: true, force: true });
 });
 
-/** A repository whose Worker config carries only the wrangler.jsonc given. */
-function makeFixture(wranglerJsonc: string): string {
+/** A repository whose Worker config returns only the `worker` given, for whichever mode is asked. */
+function makeFixture(workers: Partial<Record<"staging" | "production", object>>): string {
 	const root = mkdtempSync(join(tmpdir(), "deploy-target-"));
 	fixtures.push(root);
-	const file = join(root, "apps/data-service/wrangler.jsonc");
-	mkdirSync(dirname(file), { recursive: true });
-	writeFileSync(file, wranglerJsonc, "utf8");
+	const app = join(root, "apps/data-service");
+	mkdirSync(app, { recursive: true });
+	writeFileSync(join(app, "package.json"), JSON.stringify({ type: "module" }), "utf8");
+	writeFileSync(
+		join(app, "cloudflare.config.ts"),
+		`const workers = ${JSON.stringify(workers)};
+export default ({ mode }: { mode: string }) => ({ worker: workers[mode] });
+`,
+		"utf8",
+	);
 	return root;
 }
 
@@ -85,53 +92,38 @@ describe("resolveDeployEnvironment", () => {
 });
 
 describe("resolveReadinessUrl", () => {
-	it("probes the environment's custom domain, not its liveness endpoint", () => {
-		const root = makeFixture(
-			JSON.stringify({
-				name: "svc",
-				env: {
-					staging: {
-						routes: [{ pattern: "api-staging.example.com", custom_domain: true }],
-					},
-				},
-			}),
-		);
-		expect(resolveReadinessUrl(root, "staging")).toBe(
+	it("probes the environment's custom domain, not its liveness endpoint", async () => {
+		const root = makeFixture({ staging: { domains: ["api-staging.example.com"] } });
+		expect(await resolveReadinessUrl(root, "staging")).toBe(
 			"https://api-staging.example.com/health/ready",
 		);
 	});
 
-	it("reads through the comments a JSONC config carries", () => {
-		const root = makeFixture(`{
-	// the Worker
-	"name": "svc",
-	"env": {
-		/* production */
-		"production": {
-			"routes": [{ "pattern": "api.example.com", "custom_domain": true }]
-		}
-	}
-}`);
-		expect(resolveReadinessUrl(root, "production")).toBe("https://api.example.com/health/ready");
-	});
-
-	it("resolves nothing while the template's domains are still placeholders", () => {
-		// The shipped template comments its routes out, so there is no domain to
-		// probe. A deploy must refuse to promote rather than promote unwatched.
-		expect(resolveReadinessUrl(ROOT, "staging")).toBeNull();
-		expect(resolveReadinessUrl(ROOT, "production")).toBeNull();
-	});
-
-	it("ignores a route that is not bound as a custom domain", () => {
-		const root = makeFixture(
-			JSON.stringify({
-				name: "svc",
-				env: {
-					staging: { routes: [{ pattern: "api-staging.example.com/*", zone_name: "example.com" }] },
-				},
-			}),
+	it("reads the environment asked for, not the first one", async () => {
+		const root = makeFixture({
+			staging: { domains: ["api-staging.example.com"] },
+			production: { domains: [{ hostname: "api.example.com" }] },
+		});
+		expect(await resolveReadinessUrl(root, "production")).toBe(
+			"https://api.example.com/health/ready",
 		);
-		expect(resolveReadinessUrl(root, "staging")).toBeNull();
+	});
+
+	it("resolves nothing while the template's domains are still placeholders", async () => {
+		// The shipped template comments its domains out, so there is nothing to
+		// probe. A deploy must refuse to promote rather than promote unwatched.
+		expect(await resolveReadinessUrl(ROOT, "staging")).toBeNull();
+		expect(await resolveReadinessUrl(ROOT, "production")).toBeNull();
+	});
+
+	it("ignores a route, and a domain that serves only previews", async () => {
+		const root = makeFixture({
+			staging: {
+				triggers: [{ type: "fetch", pattern: "api-staging.example.com/*", zone: "example.com" }],
+				domains: [{ hostname: "previews.example.com", production: false }],
+			},
+		});
+		expect(await resolveReadinessUrl(root, "staging")).toBeNull();
 	});
 });
 
@@ -147,16 +139,16 @@ describe("deploy-target CLI", () => {
 	}
 
 	it("emits the resolved environment as workflow output", () => {
-		const root = makeFixture(
-			JSON.stringify({
-				name: "svc",
-				env: { staging: { routes: [{ pattern: "api-staging.example.com", custom_domain: true }] } },
-			}),
-		);
+		const root = makeFixture({
+			staging: { name: "svc-staging", domains: ["api-staging.example.com"] },
+		});
 		const { stdout, status } = run(["--event", "push", "--ref", "refs/heads/main", "--root", root]);
 		expect(status).toBe(0);
-		expect(stdout).toContain("environment=staging");
-		expect(stdout).toContain("readiness_url=https://api-staging.example.com/health/ready");
+		expect(stdout.trim().split("\n")).toEqual([
+			"environment=staging",
+			"readiness_url=https://api-staging.example.com/health/ready",
+			"worker_name=svc-staging",
+		]);
 	});
 
 	it("reports that nothing deploys rather than guessing", () => {
@@ -170,7 +162,7 @@ describe("deploy-target CLI", () => {
 		// Credentials are configured — this is a real deployment — but no custom
 		// domain is bound, so no readiness gate is possible. Fail before uploading
 		// anything rather than promote a version nobody is watching.
-		const root = makeFixture(JSON.stringify({ name: "svc", env: { staging: {} } }));
+		const root = makeFixture({ staging: { name: "svc-staging" } });
 		const { stderr, status } = run(["--event", "push", "--ref", "refs/heads/main", "--root", root]);
 		expect(status).not.toBe(0);
 		expect(stderr).toContain("no custom domain");
@@ -179,20 +171,18 @@ describe("deploy-target CLI", () => {
 });
 
 describe("resolveWorkerName", () => {
-	it("reads the environment's deployed Worker name", () => {
-		const root = makeFixture(
-			JSON.stringify({ name: "svc", env: { staging: { name: "svc-staging" } } }),
-		);
-		expect(resolveWorkerName(root, "staging")).toBe("svc-staging");
+	it("reads the environment's deployed Worker name", async () => {
+		const root = makeFixture({ staging: { name: "svc-staging" }, production: { name: "svc" } });
+		expect(await resolveWorkerName(root, "staging")).toBe("svc-staging");
+		expect(await resolveWorkerName(root, "production")).toBe("svc");
 	});
 
-	it("matches the name the shipped Worker actually deploys under", () => {
-		expect(resolveWorkerName(ROOT, "staging")).toBe("hono-on-cf-ds-staging");
-		expect(resolveWorkerName(ROOT, "production")).toBe("hono-on-cf-ds-production");
+	it("matches the name the shipped Worker actually deploys under", async () => {
+		expect(await resolveWorkerName(ROOT, "staging")).toBe("hono-on-cf-ds-staging");
+		expect(await resolveWorkerName(ROOT, "production")).toBe("hono-on-cf-ds-production");
 	});
 
-	it("resolves nothing for an environment that names no Worker", () => {
-		const root = makeFixture(JSON.stringify({ name: "svc", env: { staging: {} } }));
-		expect(resolveWorkerName(root, "staging")).toBeNull();
+	it("resolves nothing for an environment that names no Worker", async () => {
+		expect(await resolveWorkerName(makeFixture({ staging: {} }), "staging")).toBeNull();
 	});
 });

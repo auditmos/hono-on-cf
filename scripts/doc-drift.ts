@@ -26,7 +26,7 @@ export type DocIssue = {
 
 const IGNORED_DIRECTORIES = new Set([
 	".git",
-	".wrangler",
+	".cloudflare",
 	"coverage",
 	"dist",
 	"migrations",
@@ -77,8 +77,6 @@ function walk(dir: string, onFile: (fullPath: string) => void): void {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		if (IGNORED_DIRECTORIES.has(entry.name)) continue;
 		const full = join(dir, entry.name);
-		// isFile()/isDirectory() are false for symlinks, which keeps the CLAUDE.md
-		// links to AGENTS.md from being checked twice.
 		if (entry.isDirectory()) walk(full, onFile);
 		else if (entry.isFile()) onFile(full);
 	}

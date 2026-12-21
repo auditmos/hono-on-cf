@@ -60,6 +60,8 @@ import { AppError, type Result, unwrap, ErrorResponseSchema } from "@repo/data-o
 
 **Seed data:** `pnpm run db:seed:dev`
 
+**Credentials:** every `db:*` script reads `DATABASE_*` from the Worker's own secrets file for that environment, `apps/data-service/.dev.vars{,.staging,.production}`. This package has no env file of its own.
+
 ## Patterns
 
 - Queries use `getDb()` from `database/setup.ts`

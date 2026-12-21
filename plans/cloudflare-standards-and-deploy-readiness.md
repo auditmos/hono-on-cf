@@ -31,7 +31,8 @@ A criterion is ticked when the behaviour it describes is in place **and** an aut
    - `BOT_PR_TOKEN` — a fine-grained PAT with contents + pull-requests write, so bot pull requests are checked like human ones (phase 1)
    - `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (phase 9)
    - GitHub environments `staging` and `production`, with a required reviewer on `production` (phase 9)
-   - A custom domain bound in `apps/data-service/wrangler.jsonc` — `pnpm run init-project` prompts for it. Without one there is nothing to probe, so the pipeline refuses to deploy rather than promote unwatched (phases 9–10)
+   - A custom domain bound in `apps/data-service/cloudflare.config.ts` — `pnpm run init-project` prompts for it. Without one there is nothing to probe, so the pipeline refuses to deploy rather than promote unwatched (phases 9–10)
+   - Each environment deployed once by hand with its secrets (`README.md`, Enabling deploys), so the first canary has a version to share traffic with (phase 9)
 
 ---
 
@@ -250,6 +251,8 @@ Split configuration by sensitivity. Environment name and allowed origins are pla
 
 The per-environment dry-run now runs `wrangler versions upload --dry-run`, the command the deploy pipeline actually issues, rather than the replace-in-place `wrangler deploy` the repository no longer uses anywhere.
 
+**(2026-12-21)** The configuration is `cloudflare.config.ts` and the CLI is `cf`; `wrangler.jsonc` is gone. The dry-run is `cf build --mode <mode>` followed by `cf workers versions create --prebuilt --dry-run`.
+
 ---
 
 ## Phase 8: Generated types cannot go stale
@@ -310,7 +313,14 @@ This phase cannot be validated end-to-end — nothing is deployed and nothing wi
 
 ### Known fragility
 
-Reading the uploaded version id means grepping wrangler's own stdout for `Worker Version ID:` — the one place the pipeline parses prose rather than JSON, and the most likely thing to break on a wrangler upgrade. The `wrangler deployments status --json` field name for the previously-serving version is also unconfirmed against a live account; the query tolerates two plausible shapes. Both are on the first-deployment checklist.
+Reading the uploaded version id meant grepping wrangler's own stdout for `Worker Version ID:`, the one place the pipeline parsed prose rather than JSON.
+
+**(2026-12-21)** Resolved by the move to `cf`: the id comes from the JSON record it writes to `WRANGLER_OUTPUT_FILE_PATH`, and `cf workers deployments list` prints JSON. Two deviations came with it:
+
+- The canary names both versions, because a split must add up to 100. A run that finds no version serving stops before the upload instead of deploying without a rollback target, so an environment's first deploy is a manual `cf deploy --mode <env> --secrets-file .dev.vars.<env>`
+- `observability` is no longer synced on every deploy. `cf` applies it only when it creates the Worker and has no command for it alone
+
+The pipeline's steps were run against a local stand-in for the Cloudflare API, not against an account; that stays on the first-deployment checklist.
 
 ---
 

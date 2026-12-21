@@ -1,0 +1,15 @@
+# Secrets for staging, copied to .dev.vars.staging. Its first deploy uploads them, and the
+# db:*:staging scripts connect with them. After that deploy, change one on the Worker too
+# (README, Changing a secret).
+#
+# Left empty on purpose: a deployed Worker refuses to start on an empty secret, and would
+# accept a placeholder. Write a $ inside a value as \$, or $NAME is expanded.
+
+DATABASE_HOST=
+DATABASE_USERNAME=
+DATABASE_PASSWORD=
+
+# Its own value per environment: openssl rand -base64 32
+BETTER_AUTH_SECRET=
+# The address this environment answers on, such as https://api-staging.example.com
+BETTER_AUTH_URL=

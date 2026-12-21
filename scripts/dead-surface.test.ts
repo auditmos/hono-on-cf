@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ENVIRONMENTS, loadWorker, WORKER_CONFIG } from "./worker-config";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -18,9 +19,9 @@ describe("no dead scheduled-handler surface", () => {
 		expect(entrypoint).not.toMatch(/scheduled/i);
 	});
 
-	it("wrangler.jsonc declares no cron trigger", () => {
-		const config = read("apps/data-service/wrangler.jsonc");
-		expect(config).not.toMatch(/crons|triggers/i);
+	it.each(ENVIRONMENTS)("%s declares no trigger", async (environment) => {
+		const { triggers } = await loadWorker(join(ROOT, WORKER_CONFIG), environment);
+		expect(triggers ?? []).toEqual([]);
 	});
 });
 

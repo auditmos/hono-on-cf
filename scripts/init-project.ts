@@ -3,9 +3,9 @@
  * One-shot project bootstrap. Idempotent — safe to re-run.
  *
  * 1. Prompt once for kebab-case project name.
- * 2. Rename root package.json + apps/data-service/wrangler.jsonc (skip if already renamed).
- * 3. Warn if wrangler.jsonc lacks env.staging / env.production blocks.
- * 4. Fan out *.example templates into per-environment files (skip if exists).
+ * 2. Rename root package.json + apps/data-service/cloudflare.config.ts (skip if already renamed).
+ * 3. Warn if cloudflare.config.ts declares no Worker for staging / production.
+ * 4. Create each environment's secrets file, and cf's .env, from its *.example (skip if exists).
  * 5. Print a next-steps checklist.
  */
 
@@ -13,7 +13,13 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import {
+	ENVIRONMENTS,
+	type Environment,
+	loadWorker,
+	secretsFile,
+	WORKER_CONFIG,
+} from "./worker-config";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ORIGINAL_PKG_NAME = "hono-on-cf";
@@ -21,44 +27,31 @@ const ORIGINAL_PKG_NAME = "hono-on-cf";
 type RenameTarget =
 	| { file: string; mode: "package-name" }
 	| { file: string; mode: "all-occurrences"; needle: string };
-type EnvTemplate = { template: string; targets: string[] };
 type RenameResult = "renamed" | "skipped" | "missing";
-type FanoutResult = "copied" | "skipped" | "no-template";
+type CopyResult = "copied" | "skipped" | "no-template";
 
 const RENAME_TARGETS: RenameTarget[] = [
 	{ file: "package.json", mode: "package-name" },
-	{ file: "apps/data-service/wrangler.jsonc", mode: "all-occurrences", needle: ORIGINAL_PKG_NAME },
+	{ file: WORKER_CONFIG, mode: "all-occurrences", needle: ORIGINAL_PKG_NAME },
 ];
 
-const ENV_TEMPLATES: EnvTemplate[] = [
-	{
-		template: "apps/data-service/.example.vars",
-		targets: [
-			"apps/data-service/.dev.vars",
-			"apps/data-service/.staging.vars",
-			"apps/data-service/.production.vars",
-		],
-	},
-	{
-		template: "packages/data-ops/.env.example",
-		targets: [
-			"packages/data-ops/.env.dev",
-			"packages/data-ops/.env.staging",
-			"packages/data-ops/.env.production",
-		],
-	},
-];
+const REQUIRED_ENVIRONMENTS: Environment[] = ["staging", "production"];
 
-const WRANGLER_FILES = ["apps/data-service/wrangler.jsonc"];
-const REQUIRED_WRANGLER_ENVS = ["staging", "production"];
+/** `cf` reads the .env of the folder it runs in, so its credentials sit beside its config. */
+const CREATED_FILES = [
+	...ENVIRONMENTS.map(secretsFile),
+	path.join(path.dirname(WORKER_CONFIG), ".env"),
+];
 
 const NEXT_STEPS = [
-	"Fill DB credentials in apps/data-service/.{dev,staging,production}.vars",
-	"  and packages/data-ops/.env.{dev,staging,production}",
+	"Fill DB credentials in apps/data-service/.dev.vars{,.staging,.production}",
+	"  The Worker, the migrations and the seeds all read them there.",
 	"  Get from https://console.neon.tech (DATABASE_HOST/USERNAME/PASSWORD).",
-	"Set BETTER_AUTH_SECRET in apps/data-service/.{dev,staging,production}.vars",
+	"Set BETTER_AUTH_SECRET in apps/data-service/.dev.vars{,.staging,.production}",
 	"  Generate with: openssl rand -base64 32",
 	"Set BETTER_AUTH_URL to the deployed data-service URL per env.",
+	"(optional) Set CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN in apps/data-service/.env",
+	"  Only needed instead of: pnpm exec cf auth login",
 	"(optional) Delete the example `client` domain when ready — see README Step 6.",
 	"Run migrations: pnpm run setup && pnpm run db:generate:dev && pnpm run db:migrate:dev",
 	"Start dev: pnpm run dev:data-service",
@@ -71,21 +64,37 @@ function abs(...segments: string[]): string {
 }
 
 /**
- * One interface for the whole run. Closing and recreating it between questions
- * discards whatever stdin had already buffered, which silently swallows the
- * second answer when the run is piped rather than typed.
+ * One interface for the whole run, read as a stream of lines: a line that arrives
+ * before its question is asked waits its turn, where `rl.question` would drop it.
  */
-let rl: readline.Interface | undefined;
+let input: { rl: readline.Interface; lines: AsyncIterator<string>; ended: boolean } | undefined;
 
+function openInput(): NonNullable<typeof input> {
+	const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+	const opened = { rl, lines: rl[Symbol.asyncIterator](), ended: false };
+	rl.on("close", () => {
+		opened.ended = true;
+	});
+	rl.on("SIGINT", () => process.exit(130));
+	return opened;
+}
+
+/** The next line of input, or a blank answer once the input has ended. */
 async function prompt(question: string): Promise<string> {
-	rl ??= readline.createInterface({ input: process.stdin, output: process.stdout });
-	const answer = await rl.question(question);
-	return answer.trim();
+	input ??= openInput();
+	if (input.ended) {
+		process.stdout.write(question);
+	} else {
+		input.rl.setPrompt(question);
+		input.rl.prompt();
+	}
+	const { value, done } = await input.lines.next();
+	return done ? "" : value.trim();
 }
 
 function closePrompt(): void {
-	rl?.close();
-	rl = undefined;
+	input?.rl.close();
+	input = undefined;
 }
 
 function readJson<T = unknown>(file: string): T {
@@ -121,7 +130,7 @@ function applyRename(target: RenameTarget, name: string): RenameResult {
 
 // ── custom domain ────────────────────────────────────────────────────
 
-/** The token every placeholder host in wrangler.jsonc is built from. */
+/** The token every placeholder host in cloudflare.config.ts is built from. */
 const DOMAIN_PLACEHOLDER = "YOUR_DOMAIN.COM";
 
 /** A hostname, at least two labels, no scheme and no path. */
@@ -142,75 +151,45 @@ export function needsCustomDomain(content: string): boolean {
 }
 
 /**
- * Uncomments the `routes` blocks the template ships commented out and puts the
+ * Uncomments the `domains` lines the template ships commented out and puts the
  * given domain in them, along with the matching allowed origins.
  *
- * The route lines are shipped commented rather than absent so that this only has
- * to substitute, never invent JSON — the shape, position and formatting are
- * already correct in the file.
+ * The lines are shipped commented rather than absent so that this only has to
+ * substitute, never invent code — the shape, position and formatting are already
+ * correct in the file.
  */
 export function wireCustomDomain(content: string, domain: string): string {
 	if (!needsCustomDomain(content)) return content;
-	return uncommentRoutes(content).replaceAll(DOMAIN_PLACEHOLDER, domain);
+	return content
+		.replace(/^(\s*)\/\/ (domains: \[.*\],)$/gm, "$1$2")
+		.replaceAll(DOMAIN_PLACEHOLDER, domain);
 }
 
-/**
- * Strips the comment marker from a commented-out `"routes": [...]` block,
- * keeping the indentation so the result stays formatted like its neighbours.
- */
-function uncommentRoutes(content: string): string {
-	const lines = content.split("\n");
-	const output: string[] = [];
-	let insideRoutes = false;
-
-	for (const line of lines) {
-		const commented = line.match(/^(\s*)\/\/\s?(.*)$/);
-		if (!commented) {
-			output.push(line);
-			continue;
-		}
-		const [, indent = "", body = ""] = commented;
-		if (body.startsWith('"routes"')) insideRoutes = true;
-		if (!insideRoutes) {
-			output.push(line);
-			continue;
-		}
-		// A commented JSON block is indented two spaces per level inside the
-		// comment; the file itself is tab-indented, so convert before splicing in.
-		output.push(
-			`${indent}${body.replace(/^ +/, (run) => "\t".repeat(Math.floor(run.length / 2)))}`,
-		);
-		if (body.startsWith("],")) insideRoutes = false;
-	}
-	return output.join("\n");
-}
-
-export function checkWranglerEnvs(file: string, required: string[]): string[] {
+/** One warning per environment the config file declares no Worker for, or fails to load for. */
+export async function checkEnvironments(file: string, required: Environment[]): Promise<string[]> {
 	if (!fs.existsSync(file)) return [`${file}: file not found`];
-	// Parsed with TypeScript's JSONC reader rather than by stripping comments
-	// with a regular expression: the config's own values contain `//`, inside
-	// origins like `https://staging.example.com`, and a regex cannot tell those
-	// from a comment — it cut them in half and reported the valid config as
-	// unparseable.
-	const { config, error } = ts.parseConfigFileTextToJson(file, fs.readFileSync(file, "utf-8"));
-	if (error) {
-		return [`${file}: parse failed (${ts.flattenDiagnosticMessageText(error.messageText, " ")})`];
+	const warnings: string[] = [];
+	for (const environment of required) {
+		try {
+			const { name } = await loadWorker(file, environment);
+			if (!name) warnings.push(`${file}: declares no Worker for ${environment}`);
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			warnings.push(`${file}: ${environment} failed to load (${reason})`);
+		}
 	}
-	const envs = (config as { env?: Record<string, unknown> } | undefined)?.env ?? {};
-	return required.filter((e) => !envs[e]).map((e) => `${file}: missing env.${e}`);
+	return warnings;
 }
 
-function fanoutEnv(template: string, target: string): FanoutResult {
-	const templatePath = abs(template);
-	const targetPath = abs(target);
-	if (!fs.existsSync(templatePath)) return "no-template";
-	if (fs.existsSync(targetPath)) return "skipped";
-	fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-	fs.copyFileSync(templatePath, targetPath);
+function createFromExample(file: string): CopyResult {
+	const target = abs(file);
+	if (fs.existsSync(target)) return "skipped";
+	if (!fs.existsSync(`${target}.example`)) return "no-template";
+	fs.copyFileSync(`${target}.example`, target);
 	return "copied";
 }
 
-function symbolFor(result: RenameResult | FanoutResult): string {
+function symbolFor(result: RenameResult | CopyResult): string {
 	if (result === "renamed" || result === "copied") return "✓";
 	if (result === "skipped") return "·";
 	return "✗";
@@ -234,9 +213,9 @@ function stepRename(name: string): void {
  */
 async function stepCustomDomain(): Promise<void> {
 	console.log("\n[2/5] Bind a custom domain");
-	const file = abs(WRANGLER_FILES[0] ?? "");
+	const file = abs(WORKER_CONFIG);
 	if (!fs.existsSync(file)) {
-		console.log(`      ✗ ${WRANGLER_FILES[0]} (missing)`);
+		console.log(`      ✗ ${WORKER_CONFIG} (missing)`);
 		return;
 	}
 
@@ -262,25 +241,23 @@ async function stepCustomDomain(): Promise<void> {
 	console.log(`      ✓ allowed origins set to https://staging.${domain} and https://${domain}`);
 }
 
-function stepVerifyWrangler(): void {
-	console.log("\n[3/5] Verify wrangler env blocks");
-	const warnings = WRANGLER_FILES.flatMap((w) => checkWranglerEnvs(abs(w), REQUIRED_WRANGLER_ENVS));
+async function stepVerifyConfig(): Promise<void> {
+	console.log("\n[3/5] Verify the Worker's environments");
+	const warnings = await checkEnvironments(abs(WORKER_CONFIG), REQUIRED_ENVIRONMENTS);
 	if (warnings.length === 0) {
-		console.log(`      ✓ all wrangler.jsonc declare ${REQUIRED_WRANGLER_ENVS.join(", ")}`);
+		console.log(`      ✓ ${WORKER_CONFIG} declares ${REQUIRED_ENVIRONMENTS.join(", ")}`);
 		return;
 	}
 	for (const w of warnings) console.log(`      ⚠ ${w}`);
-	console.log("      (warn-only — script does not modify wrangler structure)");
+	console.log("      (warn-only — script does not modify the config's structure)");
 }
 
-function stepFanoutEnv(): void {
-	console.log("\n[4/5] Create per-environment env files");
-	for (const { template, targets } of ENV_TEMPLATES) {
-		for (const target of targets) {
-			const result = fanoutEnv(template, target);
-			const detail = result === "copied" ? `from ${template}` : result;
-			console.log(`      ${symbolFor(result)} ${target} (${detail})`);
-		}
+function stepSecretFiles(): void {
+	console.log("\n[4/5] Create the local secrets files");
+	for (const file of CREATED_FILES) {
+		const result = createFromExample(file);
+		const detail = result === "copied" ? `from ${file}.example` : result;
+		console.log(`      ${symbolFor(result)} ${file} (${detail})`);
 	}
 }
 
@@ -304,8 +281,8 @@ async function main(): Promise<void> {
 	console.log(`\n→ Initializing project: ${name}\n`);
 	stepRename(name);
 	await stepCustomDomain();
-	stepVerifyWrangler();
-	stepFanoutEnv();
+	await stepVerifyConfig();
+	stepSecretFiles();
 	stepNextSteps(name);
 	closePrompt();
 }

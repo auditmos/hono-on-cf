@@ -99,8 +99,8 @@ describe("dependency bump workflow", () => {
 	const indexOfRun = (fragment: string): number =>
 		steps.findIndex((step) => step.run?.includes(fragment));
 
-	it("regenerates the runtime types a wrangler bump invalidates, before opening its pull request", () => {
-		// A wrangler bump ships a newer workerd, which stales the committed types;
+	it("regenerates the runtime types a cf bump invalidates, before opening its pull request", () => {
+		// A cf bump ships a newer workerd, which stales the committed types;
 		// without regenerating, the freshness check fails every weekly run.
 		const bump = indexOfRun("pnpm run deps:update");
 		const typegen = indexOfRun("cf-typegen");
@@ -113,9 +113,10 @@ describe("dependency bump workflow", () => {
 		expect(open).toBeGreaterThan(typegen);
 	});
 
-	it("keeps the Worker's secret declarations when it regenerates", () => {
-		// CI has no .dev.vars; generating without one silently drops secrets from Env.
-		expect(steps[indexOfRun("cf-typegen")]?.run).toContain(".example.vars");
+	it("regenerates without seeding a secrets file", () => {
+		// The config declares every secret by name, so the generated types no longer
+		// depend on a `.dev.vars` that CI does not have.
+		expect(steps[indexOfRun("cf-typegen")]?.run).toBe("pnpm --filter data-service cf-typegen");
 	});
 });
 
@@ -265,10 +266,18 @@ describe("deploy workflow rolls out gradually behind a readiness gate", () => {
 	const script = steps.map((step) => step.run).join("\n");
 
 	it("uploads a version instead of replacing the running one", () => {
-		expect(script).toContain("wrangler versions upload");
-		// `wrangler deploy` replaces production in place. The lookahead spares
-		// `wrangler deployments`, which only reads.
-		expect(script).not.toMatch(/wrangler deploy(?![a-z])/);
+		expect(script).toContain("cf workers versions create --prebuilt \\\n");
+		// `cf deploy` replaces production in place, whichever way it is invoked.
+		expect(script).not.toMatch(/\b(?:cf|cloudflare|wrangler) deploy(?![a-z])/);
+	});
+
+	it("builds for the environment the resolver chose, and uploads that same build", () => {
+		expect(script.match(/cf build/g)).toHaveLength(1);
+		expect(script).toContain('cf build --mode "$DEPLOY_ENV"');
+		expect(deploy.jobs?.deploy?.env?.DEPLOY_ENV).toContain("needs.guard.outputs.environment");
+		for (const upload of script.match(/versions create[^\n]*/g) ?? []) {
+			expect(upload).toContain("--prebuilt");
+		}
 	});
 
 	it("proves the bundle builds before uploading anything", () => {
@@ -277,12 +286,24 @@ describe("deploy workflow rolls out gradually behind a readiness gate", () => {
 	});
 
 	it("sends a fraction of traffic to the new version before all of it", () => {
-		// `<id>@<percentage>` is wrangler's traffic split. A canary share must
-		// precede the full share, or the rollout is a replace-in-place wearing a
-		// different command.
-		expect(script).toMatch(/versions deploy[^\n]*@\$\{?CANARY_PERCENTAGE/);
-		expect(script).toMatch(/versions deploy[^\n]*@100/);
+		// A canary share must precede the full share, or the rollout is a
+		// replace-in-place wearing a different command.
+		expect(steps[named("canary")]?.run).toContain('--argjson share "$CANARY_PERCENTAGE"');
+		expect(steps[named("promote")]?.run).toContain("version_id: $new, percentage: 100");
 		expect(named("canary")).toBeLessThan(named("promote"));
+	});
+
+	it("leaves the rest of the canary's traffic on the version already serving", () => {
+		// The API refuses a split that does not add up to 100.
+		const canary = steps[named("canary")]?.run;
+		expect(canary).toContain("{version_id: $previous, percentage: (100 - $share)}");
+	});
+
+	it("stops before uploading when it cannot tell what is serving", () => {
+		const previous = steps[named("previous")]?.run ?? "";
+		expect(previous).toMatch(/-z "\$previous"[\s\S]*exit 1/);
+		expect(previous).toContain("'Enabling deploys' in README.md");
+		expect(readFileSync(join(ROOT, "README.md"), "utf8")).toContain("### Enabling deploys");
 	});
 
 	it("gates promotion on the readiness probe, never the liveness one", () => {

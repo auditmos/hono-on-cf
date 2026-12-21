@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 // workerd's node:fs can't read the repository; Vite inlines the file instead.
-import exampleVars from "../../../.example.vars?raw";
+import exampleVars from "../../../.dev.vars.example?raw";
 import { onErrorHandler } from "./error-handler";
 
 const makeApp = (throwSomething: () => never) => {
@@ -51,17 +51,17 @@ const keysOf = (text: string): string[] =>
 const exampleVarsKeys = (): string[] => keysOf(exampleVars);
 
 describe("SECRET_ENV_KEYS", () => {
-	it("names exactly the keys of .example.vars", () => {
+	it("names exactly the keys of .dev.vars.example", () => {
 		expect(exampleVarsKeys().length).toBeGreaterThan(0);
 		expect([...SECRET_ENV_KEYS].sort()).toEqual(exampleVarsKeys().sort());
 	});
 });
 
-describe("keysOf, the .example.vars key extraction", () => {
-	// The grammar `sync-secrets.sh` pushes secrets by and `secretTemplateKeys()`
-	// in `scripts/worker-config.test.ts` reads: on a line that is not blank, does
-	// not start with `#` and contains `=`, the trimmed text before the first `=`.
-	// Neither can be imported into workerd, so the table pins this copy to it.
+describe("keysOf, the .dev.vars.example key extraction", () => {
+	// The grammar `secretTemplateKeys()` in `scripts/worker-config.test.ts` reads: on
+	// a line that is not blank, does not start with `#` and contains `=`, the trimmed
+	// text before the first `=`. It cannot be imported into workerd, so the table pins
+	// this copy to it.
 	const FORMS: { line: string; key: string | null }[] = [
 		{ line: "NEW_SECRET=x", key: "NEW_SECRET" },
 		{ line: "  NEW_SECRET=x", key: "NEW_SECRET" },
@@ -105,7 +105,7 @@ describe("keysOf, the .example.vars key extraction", () => {
 	const CASES = FORMS.flatMap((form) => POSITIONS.map((place) => ({ ...form, ...place })));
 
 	// A line that declares a key adds one to the list, so `names exactly the keys
-	// of .example.vars` fails until SECRET_ENV_KEYS names it too.
+	// of .dev.vars.example` fails until SECRET_ENV_KEYS names it too.
 	it.each(CASES)("reads $line as $key at the $position line", ({ line, key, insert }) => {
 		const expected = key === null ? [...SECRET_ENV_KEYS] : [...SECRET_ENV_KEYS, key];
 
@@ -254,7 +254,7 @@ describe("onErrorHandler logging", () => {
 		expect(logged.stack).toContain("password pgpass7 rejected");
 	});
 
-	it("redacts the value of every key in .example.vars", async () => {
+	it("redacts the value of every key in .dev.vars.example", async () => {
 		const bindings = Object.fromEntries(exampleVarsKeys().map((key) => [key, `value-of-${key}`]));
 
 		const logged = await loggedErrorUnder(Object.values(bindings).join(" "), bindings);

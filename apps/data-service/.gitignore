@@ -166,9 +166,13 @@ dist
 .yarn/install-state.gz
 .pnp.\*
 
-# wrangler project
+# cf project
 
-.dev.vars
+.dev.vars*
+!.dev.vars*.example
+.cloudflare/
+# secrets a clone from before `cf` may still hold
 .staging.vars
 .production.vars
+# local state left behind by Wrangler
 .wrangler/

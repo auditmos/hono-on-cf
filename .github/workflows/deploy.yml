@@ -112,6 +112,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       DEPLOY_ENV: ${{ needs.guard.outputs.environment }}
+      CF_SEND_TELEMETRY: "false"
       READINESS_URL: ${{ needs.guard.outputs.readiness_url }}
       WORKER_NAME: ${{ needs.guard.outputs.worker_name }}
       # Traffic share the new version carries while the gate watches it. A bad
@@ -137,58 +138,72 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Fails on a bundle that cannot build, before anything reaches the platform.
+      # Built once: the dry run checks and the upload ships this same output.
+      - name: Build
+        working-directory: apps/data-service
+        run: pnpm exec cf build --mode "$DEPLOY_ENV"
+
+      # Fails on a bundle that cannot be uploaded, before anything reaches the platform.
       - name: Dry run
         working-directory: apps/data-service
-        run: pnpm exec wrangler versions upload --dry-run --env "$DEPLOY_ENV"
+        run: pnpm exec cf workers versions create --prebuilt --dry-run
 
-      # Captured before the upload so a rollback has somewhere to go. Empty on a
-      # Worker's very first deploy, which has no previous version by definition.
+      # Captured before the upload: the canary shares traffic with this version and
+      # a rollback returns to it. Without one there is nothing to do either with, so
+      # an environment's very first deploy happens outside this pipeline. An API
+      # error stops here too, rather than passing for "nothing was deployed".
       - name: Record the previous version
         id: previous
         working-directory: apps/data-service
         run: |
-          set -uo pipefail
-          previous=$(pnpm exec wrangler deployments status --env "$DEPLOY_ENV" --json 2>/dev/null \
-            | jq -r '.versions[0] | (.version_id // .id // empty)' 2>/dev/null || true)
-          echo "PREVIOUS_VERSION=$previous" >> "$GITHUB_ENV"
-          if [[ -n "$previous" ]]; then
-            echo "Currently serving: $previous"
-          else
-            echo "::warning::No previously deployed version found — a failed rollout cannot be rolled back automatically."
+          set -euo pipefail
+          deployments=$(pnpm exec cf workers deployments list --worker "$WORKER_NAME") || deployments=""
+          previous=$(jq -r '(.deployments[0].versions // []) | max_by(.percentage) | .version_id // empty' <<< "${deployments:-null}")
+          if [[ -z "$previous" ]]; then
+            echo "::error::Found no version of ${WORKER_NAME} serving traffic. If ${DEPLOY_ENV} was never deployed, deploy it once from your machine ('Enabling deploys' in README.md), then re-run this job." >&2
+            exit 1
           fi
+          echo "PREVIOUS_VERSION=$previous" >> "$GITHUB_ENV"
+          echo "Currently serving: $previous"
 
       # Uploads without taking traffic. Nothing a user can reach changes here.
       #
-      # The version id has to come back out of wrangler's own output — it is the
-      # one place this pipeline reads prose rather than JSON, because the id is
-      # needed both to address the canary and to name it in a rollback message.
-      # A tag carrying the commit keeps the version traceable in the dashboard
-      # (tags are short, hence the abbreviated SHA).
+      # The version id comes from the record `cf` appends to the file this variable
+      # names, one JSON object per line. The variable keeps Wrangler's name because
+      # `cf` shares its uploader. A tag carrying the commit keeps the version
+      # traceable in the dashboard (tags are short, hence the abbreviated SHA).
       - name: Upload version
         working-directory: apps/data-service
+        env:
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/upload.ndjson
         run: |
           set -euo pipefail
-          pnpm exec wrangler versions upload --env "$DEPLOY_ENV" \
+          pnpm exec cf workers versions create --prebuilt \
             --message "${GITHUB_SHA:0:7} via ${GITHUB_WORKFLOW}" \
-            --tag "${GITHUB_SHA:0:7}" | tee "$RUNNER_TEMP/upload.log"
-          version=$(grep -oiE 'Worker Version ID:[[:space:]]*[0-9a-f-]{36}' "$RUNNER_TEMP/upload.log" \
-            | grep -oE '[0-9a-f-]{36}' | tail -1)
+            --tag "${GITHUB_SHA:0:7}"
+          version=$(jq -r 'select(.type == "version-upload") | .version_id // empty' "$WRANGLER_OUTPUT_FILE_PATH")
           if [[ -z "$version" ]]; then
-            echo "✗ could not read the uploaded version id from wrangler output" >&2
+            echo "✗ cf recorded no uploaded version id" >&2
             exit 1
           fi
           echo "NEW_VERSION=$version" >> "$GITHUB_ENV"
           echo "Uploaded: $version"
 
+      # The API accepts a split only when it adds up to 100, so the version that is
+      # already serving is named beside the new one.
       - name: Canary rollout
         working-directory: apps/data-service
         run: |
           set -euo pipefail
           echo "Sending ${CANARY_PERCENTAGE}% of ${DEPLOY_ENV} traffic to ${NEW_VERSION}"
-          pnpm exec wrangler versions deploy "${NEW_VERSION}@${CANARY_PERCENTAGE}" \
-            --env "$DEPLOY_ENV" --yes \
-            --message "canary ${CANARY_PERCENTAGE}% — ${GITHUB_SHA:0:7}"
+          pnpm exec cf workers deployments create --worker "$WORKER_NAME" --body "$(jq -nc \
+            --arg new "$NEW_VERSION" --arg previous "$PREVIOUS_VERSION" \
+            --argjson share "$CANARY_PERCENTAGE" \
+            --arg message "canary ${CANARY_PERCENTAGE}% — ${GITHUB_SHA:0:7}" \
+            '{strategy: "percentage", annotations: {"workers/message": $message}, versions: [
+              {version_id: $new, percentage: $share},
+              {version_id: $previous, percentage: (100 - $share)}
+            ]}')"
 
       # The gate. Two things make it mean something:
       #
@@ -221,9 +236,10 @@ jobs:
         working-directory: apps/data-service
         run: |
           set -euo pipefail
-          pnpm exec wrangler versions deploy "${NEW_VERSION}@100" \
-            --env "$DEPLOY_ENV" --yes \
-            --message "promote — ${GITHUB_SHA:0:7}"
+          pnpm exec cf workers deployments create --worker "$WORKER_NAME" --body "$(jq -nc \
+            --arg new "$NEW_VERSION" --arg message "promote — ${GITHUB_SHA:0:7}" \
+            '{strategy: "percentage", annotations: {"workers/message": $message},
+              versions: [{version_id: $new, percentage: 100}]}')"
 
       # The canary gate only ever saw a fraction of traffic on the new version.
       # This one sees nothing else.
@@ -247,10 +263,12 @@ jobs:
         run: |
           set -uo pipefail
           if [[ -z "${PREVIOUS_VERSION:-}" ]]; then
-            echo "::error::No previous version recorded — roll back by hand with 'wrangler versions deploy <id>@100 --env $DEPLOY_ENV'." >&2
-            exit 1
+            echo "This run stopped before it changed any traffic, so there is nothing to roll back."
+            exit 0
           fi
           echo "Returning all ${DEPLOY_ENV} traffic to ${PREVIOUS_VERSION}"
-          pnpm exec wrangler versions deploy "${PREVIOUS_VERSION}@100" \
-            --env "$DEPLOY_ENV" --yes \
-            --message "rollback — ${GITHUB_SHA:0:7} failed its readiness gate"
+          pnpm exec cf workers deployments create --worker "$WORKER_NAME" --body "$(jq -nc \
+            --arg previous "$PREVIOUS_VERSION" \
+            --arg message "rollback — ${GITHUB_SHA:0:7} failed its readiness gate" \
+            '{strategy: "percentage", annotations: {"workers/message": $message},
+              versions: [{version_id: $previous, percentage: 100}]}')"

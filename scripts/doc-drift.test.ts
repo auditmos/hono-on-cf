@@ -16,7 +16,7 @@ afterEach(() => {
 /** A minimal repository whose every documented reference resolves. */
 const BASELINE: Record<string, string> = {
 	"package.json": JSON.stringify({ scripts: { lint: "biome check .", test: "vitest run" } }),
-	"apps/data-service/package.json": JSON.stringify({ scripts: { dev: "wrangler dev" } }),
+	"apps/data-service/package.json": JSON.stringify({ scripts: { dev: "cf dev" } }),
 	"apps/data-service/src/hono/app.ts": [
 		'App.route("/health", health);',
 		'App.route("/clients", clients);',

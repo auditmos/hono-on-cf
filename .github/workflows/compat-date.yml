@@ -31,7 +31,7 @@ env:
 
 jobs:
   bump:
-    name: Bump compatibility_date if stale
+    name: Bump compatibilityDate if stale
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -58,7 +58,7 @@ jobs:
             echo "::notice::BOT_PR_TOKEN is not configured, so this pull request will not start CI. Running the gates inline instead. Add a repository secret named BOT_PR_TOKEN — a fine-grained personal access token with contents:write and pull-requests:write — to have bot pull requests checked exactly like human ones."
           fi
 
-      - name: Detect stale compatibility_date
+      - name: Detect stale compatibilityDate
         id: check
         env:
           MAX_AGE_DAYS: ${{ env.MAX_AGE_DAYS }}
@@ -68,10 +68,10 @@ jobs:
           today_ts=$(date -u -d "$today" +%s)
           stale=()
           shopt -s nullglob
-          for f in apps/*/wrangler.jsonc; do
-            current=$(perl -ne 'next if /^\s*\/\//; if (/"compatibility_date"\s*:\s*"(\d{4}-\d{2}-\d{2})"/) { print "$1\n"; exit }' "$f")
+          for f in apps/*/cloudflare.config.ts; do
+            current=$(perl -ne 'next if /^\s*(\/\/|\*)/; if (/\bcompatibilityDate:\s*"(\d{4}-\d{2}-\d{2})"/) { print "$1\n"; exit }' "$f")
             if [[ -z "$current" ]]; then
-              echo "::warning file=$f::no active compatibility_date line found"
+              echo "::warning file=$f::no active compatibilityDate line found"
               continue
             fi
             current_ts=$(date -u -d "$current" +%s)
@@ -84,7 +84,7 @@ jobs:
 
           if (( ${#stale[@]} == 0 )); then
             echo "stale=false" >> "$GITHUB_OUTPUT"
-            echo "No stale wrangler.jsonc files."
+            echo "No stale cloudflare.config.ts files."
             exit 0
           fi
 
@@ -107,7 +107,7 @@ jobs:
             echo EOF
           } >> "$GITHUB_OUTPUT"
 
-      - name: Update compatibility_date in stale files
+      - name: Update compatibilityDate in stale files
         if: steps.check.outputs.stale == 'true'
         env:
           TODAY: ${{ steps.check.outputs.today }}
@@ -116,10 +116,10 @@ jobs:
           set -euo pipefail
           while IFS= read -r f; do
             [[ -z "$f" ]] && continue
-            # Only rewrite non-commented "compatibility_date" lines, preserving JSONC formatting.
+            # Only rewrite non-commented compatibilityDate lines, leaving the rest of the file as is.
             perl -i -pe '
-              next if /^\s*\/\//;
-              s/("compatibility_date"\s*:\s*)"\d{4}-\d{2}-\d{2}"/${1}"$ENV{TODAY}"/;
+              next if /^\s*(\/\/|\*)/;
+              s/(\bcompatibilityDate:\s*)"\d{4}-\d{2}-\d{2}"/${1}"$ENV{TODAY}"/;
             ' "$f"
             echo "Bumped $f → $TODAY"
           done <<< "$FILES"
@@ -144,16 +144,7 @@ jobs:
       # follow-up nobody performs.
       - name: Regenerate runtime types
         if: steps.check.outputs.stale == 'true'
-        run: |
-          set -euo pipefail
-          # `wrangler types` reads .dev.vars to declare the Worker's secrets on
-          # Env, and CI has none. Generating without it would silently drop those
-          # declarations, so seed the file from the committed template — only its
-          # key set reaches the generated types, never the values, and that key
-          # set is asserted by scripts/worker-config.test.ts.
-          cp apps/data-service/.example.vars apps/data-service/.dev.vars
-          pnpm --filter data-service cf-typegen
-          rm apps/data-service/.dev.vars
+        run: pnpm --filter data-service cf-typegen
 
       # Gates only where the pull request itself will not be checked. With the
       # token set these run on the pull request instead, so a bump that leaves the
@@ -185,14 +176,14 @@ jobs:
           token: ${{ secrets.BOT_PR_TOKEN || secrets.GITHUB_TOKEN }}
           branch: chore/compat-date-refresh
           delete-branch: true
-          commit-message: "chore(workers): refresh compatibility_date to ${{ steps.check.outputs.today }}"
-          title: "chore(workers): refresh compatibility_date to ${{ steps.check.outputs.today }}"
+          commit-message: "chore(workers): refresh compatibilityDate to ${{ steps.check.outputs.today }}"
+          title: "chore(workers): refresh compatibilityDate to ${{ steps.check.outputs.today }}"
           body: |
-            Automated refresh — `compatibility_date` was more than `${{ env.MAX_AGE_DAYS }}` days behind today (`${{ steps.check.outputs.today }}`).
+            Automated refresh — `compatibilityDate` was more than `${{ env.MAX_AGE_DAYS }}` days behind today (`${{ steps.check.outputs.today }}`).
 
             ${{ steps.check.outputs.report }}
 
-            Cloudflare Workers best practice: set `compatibility_date` to today's date on new projects and periodically refresh on existing ones. New runtime features ship behind compat dates — staying current lets you opt into improvements without surprises and keeps you aligned with the runtime version Cloudflare actively tests.
+            Cloudflare Workers best practice: set `compatibilityDate` to today's date on new projects and periodically refresh on existing ones. New runtime features ship behind compat dates — staying current lets you opt into improvements without surprises and keeps you aligned with the runtime version Cloudflare actively tests.
 
             `worker-configuration.d.ts` was regenerated in the same commit — bumping the date without regenerating fails `pnpm check:runtime-types`, so the two cannot drift apart.
 

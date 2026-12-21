@@ -9,14 +9,11 @@
  * Reads the filesystem only — no network, no credentials.
  */
 
-import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import { loadWorker, WORKER_CONFIG } from "./worker-config";
 
 export type DeployEnvironment = "staging" | "production";
-
-const WORKER_CONFIG = join("apps", "data-service", "wrangler.jsonc");
 
 /** The endpoint that verifies database connectivity, unlike `/health/live`. */
 const READINESS_PATH = "/health/ready";
@@ -52,47 +49,36 @@ function isDeployEnvironment(value: string | undefined): value is DeployEnvironm
 	return value === "staging" || value === "production";
 }
 
-type WorkerRoute = { pattern?: string; custom_domain?: boolean };
-type WorkerEnv = { name?: string; routes?: WorkerRoute[] };
-type WorkerConfig = { env?: Record<string, WorkerEnv> };
-
-/**
- * The Worker config's block for one environment, or nothing if unreadable.
- *
- * Parsed with TypeScript's JSONC reader rather than by stripping comments with a
- * regular expression: the config's own values contain `//`, inside URLs like
- * `https://staging.example.com`, and a regex cannot tell those from a comment.
- */
-function readEnvConfig(root: string, environment: DeployEnvironment): WorkerEnv | null {
-	const file = join(root, WORKER_CONFIG);
-	if (!existsSync(file)) return null;
-	const { config, error } = ts.parseConfigFileTextToJson(file, readFileSync(file, "utf8"));
-	if (error) return null;
-	return (config as WorkerConfig | undefined)?.env?.[environment] ?? null;
-}
-
 /**
  * The name the Worker deploys under in an environment. A readiness gate needs it
  * to address a specific version: the `Cloudflare-Workers-Version-Overrides`
  * header is keyed by Worker name.
  */
-export function resolveWorkerName(root: string, environment: DeployEnvironment): string | null {
-	return readEnvConfig(root, environment)?.name ?? null;
+export async function resolveWorkerName(
+	root: string,
+	environment: DeployEnvironment,
+): Promise<string | null> {
+	return (await loadWorker(join(root, WORKER_CONFIG), environment)).name ?? null;
 }
 
 /**
  * Returns the readiness URL for an environment, or `null` when the Worker binds
  * no custom domain there — which is the state a fresh template ships in, its
- * routes commented out. A caller that cannot resolve a URL cannot gate a
+ * domains commented out. A caller that cannot resolve a URL cannot gate a
  * rollout, and must refuse to promote rather than promote unwatched.
  */
-export function resolveReadinessUrl(root: string, environment: DeployEnvironment): string | null {
-	const routes = readEnvConfig(root, environment)?.routes ?? [];
-	// Only a custom-domain binding names a whole host. A route pattern carries
-	// path globs and needs a DNS record nobody promised to create, so it is not a
-	// probe target.
-	const domain = routes.find((route) => route.custom_domain === true)?.pattern;
-	return domain ? `https://${domain}${READINESS_PATH}` : null;
+export async function resolveReadinessUrl(
+	root: string,
+	environment: DeployEnvironment,
+): Promise<string | null> {
+	const { domains = [] } = await loadWorker(join(root, WORKER_CONFIG), environment);
+	// Only a custom domain names a whole host, so a `triggers.fetch()` route never
+	// counts. Neither does a domain that serves previews alone.
+	const [host] = domains.flatMap((domain) => {
+		if (typeof domain === "string") return domain;
+		return domain.production === false ? [] : domain.hostname;
+	});
+	return host ? `https://${host}${READINESS_PATH}` : null;
 }
 
 // ── CLI ──────────────────────────────────────────────────────────────
@@ -106,7 +92,7 @@ function readFlag(argv: string[], flag: string): string | undefined {
 	return index === -1 ? undefined : argv[index + 1];
 }
 
-function main(argv: string[]): void {
+async function main(argv: string[]): Promise<void> {
 	const root = readFlag(argv, "--root") ?? resolve(dirname(fileURLToPath(import.meta.url)), "..");
 	const environment = resolveDeployEnvironment({
 		eventName: readFlag(argv, "--event") ?? "",
@@ -122,11 +108,11 @@ function main(argv: string[]): void {
 		return;
 	}
 
-	const readinessUrl = resolveReadinessUrl(root, environment);
+	const readinessUrl = await resolveReadinessUrl(root, environment);
 	if (!readinessUrl) {
 		console.error(
 			`✗ ${environment} binds no custom domain, so its rollout cannot be gated on a readiness probe.\n` +
-				`  Add one under env.${environment}.routes in ${WORKER_CONFIG} with "custom_domain": true —\n` +
+				`  Add "domains" to the "${environment}" case of ${WORKER_CONFIG} —\n` +
 				"  `pnpm run init-project` prompts for it. Refusing to deploy a version nobody can watch.",
 		);
 		process.exit(1);
@@ -134,9 +120,12 @@ function main(argv: string[]): void {
 
 	console.log(`environment=${environment}`);
 	console.log(`readiness_url=${readinessUrl}`);
-	console.log(`worker_name=${resolveWorkerName(root, environment) ?? ""}`);
+	console.log(`worker_name=${(await resolveWorkerName(root, environment)) ?? ""}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	main(process.argv.slice(2));
+	main(process.argv.slice(2)).catch((error: unknown) => {
+		console.error(error);
+		process.exit(1);
+	});
 }

@@ -1,16 +1,16 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import { loadWorker } from "./worker-config";
 
 /**
  * `worker-configuration.d.ts` is generated, and nothing about it fails loudly
  * when it falls behind: the Worker keeps compiling against runtime types
  * describing a compatibility date the runtime no longer uses. This compares the
- * banner Wrangler writes into that file against the config it was supposed to
- * be generated from, so the gap becomes a failing check rather than a slow
- * divergence nobody is watching.
+ * banner `cf workers types` writes into that file against the config it was
+ * supposed to be generated from, so the gap becomes a failing check rather than
+ * a slow divergence nobody is watching.
  */
 
 export type RuntimeTypesIssueKind =
@@ -29,12 +29,9 @@ export type RuntimeTypesIssue = {
 	remedy: string;
 };
 
-type WranglerConfig = {
-	compatibility_date?: string;
-	compatibility_flags?: string[];
-};
+const CONFIG_FILE = "cloudflare.config.ts";
 
-/** The line Wrangler stamps at the top of the file it generates. */
+/** The line `cf workers types` stamps above the runtime types it generates. */
 const BANNER = /^\/\/ Runtime types generated with workerd@(\S+)\s+(\d{4}-\d{2}-\d{2})([^\n]*)$/m;
 
 type Banner = {
@@ -49,30 +46,36 @@ export function parseBanner(source: string): Banner | null {
 	return {
 		workerdVersion: match[1],
 		compatibilityDate: match[2],
-		compatibilityFlags: (match[3] ?? "").split(/\s+/).filter(Boolean),
+		// Several flags are written as one comma-separated word.
+		compatibilityFlags: (match[3] ?? "").split(/[\s,]+/).filter(Boolean),
 	};
 }
 
-function readJsonc<T>(path: string): T {
-	const { config, error } = ts.parseConfigFileTextToJson(path, readFileSync(path, "utf8"));
-	if (error) {
-		throw new Error(`${path}: ${ts.flattenDiagnosticMessageText(error.messageText, " ")}`);
-	}
-	return config as T;
+/**
+ * The manifest of a package as another one would load it. Searched for by
+ * directory because a package need not export its own `package.json`.
+ */
+function installedManifest(name: string, dependent: string): string {
+	const found = (createRequire(dependent).resolve.paths(name) ?? [])
+		.map((dir) => join(dir, name, "package.json"))
+		.find((manifest) => existsSync(manifest));
+	if (!found) throw new Error(`${name} is not installed for ${dependent}`);
+	// pnpm links packages into place; their own dependencies sit beside the real path.
+	return realpathSync(found);
 }
 
 /**
- * The workerd build Wrangler would generate types with today. Resolved through
- * Wrangler rather than read from a lockfile, so it reflects what is actually
- * installed and would actually run.
+ * The workerd build `cf` would generate types with today. Resolved through `cf`
+ * and the generator it depends on rather than read from a lockfile, so it
+ * reflects what is actually installed and would actually run.
  */
 function resolveWorkerdVersion(appDir: string): string | null {
 	try {
-		const fromApp = createRequire(join(appDir, "package.json"));
-		const wrangler = fromApp.resolve("wrangler/package.json");
-		const fromWrangler = createRequire(wrangler);
-		const workerd = fromWrangler.resolve("workerd/package.json");
-		const { version } = JSON.parse(readFileSync(workerd, "utf8")) as { version?: string };
+		let manifest = join(appDir, "package.json");
+		for (const dependency of ["cf", "@cloudflare/runtime-types", "workerd"]) {
+			manifest = installedManifest(dependency, manifest);
+		}
+		const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version?: string };
 		return version ?? null;
 	} catch {
 		return null;
@@ -85,7 +88,7 @@ function appDirectories(root: string): string[] {
 	return readdirSync(appsDir, { withFileTypes: true })
 		.filter((entry) => entry.isDirectory())
 		.map((entry) => join(appsDir, entry.name))
-		.filter((dir) => existsSync(join(dir, "wrangler.jsonc")));
+		.filter((dir) => existsSync(join(dir, CONFIG_FILE)));
 }
 
 function packageNameOf(appDir: string): string {
@@ -100,7 +103,7 @@ function packageNameOf(appDir: string): string {
 	return appDir.split("/").pop() ?? appDir;
 }
 
-export function findRuntimeTypesDrift(root: string): RuntimeTypesIssue[] {
+export async function findRuntimeTypesDrift(root: string): Promise<RuntimeTypesIssue[]> {
 	const issues: RuntimeTypesIssue[] = [];
 
 	for (const appDir of appDirectories(root)) {
@@ -124,28 +127,29 @@ export function findRuntimeTypesDrift(root: string): RuntimeTypesIssue[] {
 			continue;
 		}
 
-		const config = readJsonc<WranglerConfig>(join(appDir, "wrangler.jsonc"));
+		// The environment the `cf-typegen` script generates from.
+		const worker = await loadWorker(join(appDir, CONFIG_FILE), "dev");
 
-		const configuredDate = config.compatibility_date;
+		const configuredDate = worker.compatibilityDate;
 		if (configuredDate && configuredDate !== banner.compatibilityDate) {
 			add(
 				"compatibility_date",
-				`types were generated for compatibility_date ${banner.compatibilityDate}, but wrangler.jsonc configures ${configuredDate}`,
+				`types were generated for compatibilityDate ${banner.compatibilityDate}, but ${CONFIG_FILE} configures ${configuredDate}`,
 			);
 		}
 
-		const configuredFlags = [...(config.compatibility_flags ?? [])].sort();
+		const configuredFlags = [...(worker.compatibilityFlags ?? [])].sort();
 		const generatedFlags = [...banner.compatibilityFlags].sort();
 		if (configuredFlags.join(" ") !== generatedFlags.join(" ")) {
 			add(
 				"compatibility_flags",
-				`types were generated with compatibility_flags [${generatedFlags.join(", ")}], but wrangler.jsonc configures [${configuredFlags.join(", ")}]`,
+				`types were generated with compatibilityFlags [${generatedFlags.join(", ")}], but ${CONFIG_FILE} configures [${configuredFlags.join(", ")}]`,
 			);
 		}
 
 		const installedWorkerd = resolveWorkerdVersion(appDir);
 		if (installedWorkerd === null) {
-			add("workerd", "cannot resolve workerd through wrangler — run `pnpm install` first");
+			add("workerd", "cannot resolve workerd through cf — run `pnpm install` first");
 		} else if (installedWorkerd !== banner.workerdVersion) {
 			add(
 				"workerd",
@@ -157,10 +161,10 @@ export function findRuntimeTypesDrift(root: string): RuntimeTypesIssue[] {
 	return issues;
 }
 
-function main(): void {
+async function main(): Promise<void> {
 	const moduleDir = dirname(fileURLToPath(import.meta.url));
 	const root = process.argv[2] ? resolve(process.argv[2]) : resolve(moduleDir, "..");
-	const issues = findRuntimeTypesDrift(root);
+	const issues = await findRuntimeTypesDrift(root);
 
 	if (issues.length === 0) {
 		console.log("✓ generated runtime types match every Worker's compatibility date and toolchain");
@@ -177,5 +181,8 @@ function main(): void {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	main();
+	main().catch((error: unknown) => {
+		console.error(error);
+		process.exit(1);
+	});
 }

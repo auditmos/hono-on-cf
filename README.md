@@ -9,12 +9,12 @@ Modular API template on Cloudflare Workers.
 1. Click **Use this template** on GitHub (or `gh repo create --template`).
 2. `pnpm install`.
 3. `pnpm run init-project` — prompts for a kebab-case project name and a custom domain, then:
-   - renames `apps/data-service/wrangler.jsonc` + root `package.json`
+   - renames the Workers in `apps/data-service/cloudflare.config.ts` + root `package.json`
    - binds `api-staging.<domain>` and `api.<domain>` as **custom domains** (which create their own DNS records and certificates, unlike route patterns) and points `ALLOWED_ORIGINS` at the same domain
-   - fans out the `*.example` templates into per-env files (`apps/data-service/.{dev,staging,production}.vars`, `packages/data-ops/.env.{dev,staging,production}`)
+   - creates each environment's secrets file, `apps/data-service/.dev.vars{,.staging,.production}`, and `apps/data-service/.env`, from the `.example` beside it
 
    Idempotent — re-runnable, never overwrites filled-in files. Leave the domain blank to decide later; deploys stay blocked until one is bound. The script's "Next steps" output lists every field that still needs a value.
-4. Provision a Neon database and fill `DATABASE_HOST/USERNAME/PASSWORD` in the env files created above. Set `BETTER_AUTH_SECRET` (`openssl rand -base64 32`) and `BETTER_AUTH_URL` per environment in `apps/data-service/.{dev,staging,production}.vars`.
+4. Provision a Neon database and fill in the `.dev.vars*` files created above, one per environment: `DATABASE_HOST/USERNAME/PASSWORD`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`) and `BETTER_AUTH_URL`.
 5. Run `pnpm run setup && pnpm run db:generate:dev && pnpm run db:migrate:dev`.
 6. Start dev: `pnpm run dev:data-service` (port 8788).
 7. *(Optional, when you're done with the demo)* delete the example `client` domain: `packages/data-ops/src/client/`, `apps/data-service/src/hono/handlers/client-handlers.ts` + matching service/test. Then start modelling your own domain.
@@ -56,12 +56,21 @@ pnpm run db:seed:dev       # Seed sample data
 pnpm run db:studio         # Open Drizzle Studio (dev only)
 ```
 
-Replace `dev` with `staging` or `production` (except `db:studio`, which is dev-only).
+Replace `dev` with `staging` or `production` (except `db:studio`, which is dev-only). Each script connects with that environment's [secrets file](#secrets-files), which it reads with [dotenvx](https://dotenvx.com): install it once on your machine.
 
-### Environment Variables
+### Secrets files
 
-- `packages/data-ops/` — `.env.dev`, `.env.staging`, `.env.production` (see [.env.example](./packages/data-ops/.env.example))
-- `apps/data-service/` — `.dev.vars` (local), Cloudflare dashboard (remote)
+One file per environment, in `apps/data-service/`. The Worker and the `db:*` scripts read the same one, git ignores all three, and each has a committed `.example` beside it:
+
+| File | Used by |
+|------|---------|
+| `.dev.vars` | `pnpm run dev:data-service`, `db:*:dev` |
+| `.dev.vars.staging` | staging's [first deploy](#enabling-deploys), `db:*:staging` |
+| `.dev.vars.production` | production's [first deploy](#enabling-deploys), `db:*:production` |
+
+Each file lists every secret, because they are never merged. The dev server and every build name the secrets left empty and the keys `cloudflare.config.ts` does not declare. A deployed Worker refuses to start while a secret is empty.
+
+`apps/data-service/.env` is separate and optional: it holds credentials for the `cf` CLI, never the Worker's secrets. See [Enabling deploys](#enabling-deploys).
 
 ## Authentication
 
@@ -120,15 +129,38 @@ Until it is configured the deploy job **skips with a notice and the workflow sta
 
 1. Add repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 2. Create GitHub environments `staging` and `production`, and give `production` a required reviewer.
-3. Bind a custom domain in `apps/data-service/wrangler.jsonc` — `pnpm run init-project` prompts for one. Without it there is nothing to probe, so the pipeline refuses to deploy rather than promote a version nobody is watching.
+3. Bind a custom domain in `apps/data-service/cloudflare.config.ts` — `pnpm run init-project` prompts for one. Without it there is nothing to probe, so the pipeline refuses to deploy rather than promote a version nobody is watching.
+4. Deploy each environment once from your machine: the pipeline shares traffic with the version already serving and rolls back to it, so it needs a first one. Fill in `.dev.vars.staging` and `.dev.vars.production`, then run this in `apps/data-service`:
+
+   ```bash
+   pnpm exec cf auth login
+   pnpm exec cf deploy --mode staging --secrets-file .dev.vars.staging
+   pnpm exec cf deploy --mode production --secrets-file .dev.vars.production
+   ```
+
+   Instead of signing in, you can set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in `apps/data-service/.env`. A token there takes precedence over the login. `cf` does not read a `.env` in the repository root.
+
+   Stop if the build warns about a secret left empty: the deploy uploads it anyway, and that Worker answers every request with an error. Then check that `GET /health/ready` answers `"database":"connected"`.
+
+   Never run it for an environment that is already live: `cf deploy` moves all traffic at once, without the canary and the readiness gate.
 
 No code change is needed at any point.
 
-Secrets for the Worker itself (database credentials, auth secret) are pushed separately: `bash apps/data-service/sync-secrets.sh {env}`.
+### Changing a secret
+
+Run this in `apps/data-service`. It asks for the value, and the change is live at once:
+
+```bash
+pnpm exec cf workers secrets update DATABASE_PASSWORD --worker <project>-ds-staging --type secret_text
+```
+
+Change a `DATABASE_*` value in `.dev.vars.<env>` too, because the `db:*` scripts read it there.
+
+Give a new secret to every deployed Worker before you merge the code that declares it: the pipeline's upload fails while one is missing.
 
 ## Package Docs
 
-Each package has its own `AGENTS.md` with detailed structure, patterns, and workflows (`CLAUDE.md` symlinks to `AGENTS.md`).
+Each package has its own `AGENTS.md` with detailed structure, patterns, and workflows. Every coding agent reads the same files. Claude Code does so from version 2.1.277 on, as long as no `CLAUDE.md` or `CLAUDE.local.md` sits beside or above them.
 
 ## Brainstormer
 

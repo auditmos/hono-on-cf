@@ -113,7 +113,7 @@
 			"!**/node_modules",
 			"!**/dist",
 			"!**/.cache",
-			"!**/.wrangler",
+			"!**/.cloudflare",
 			"!**/*.tsbuildinfo",
 			"!**/worker-configuration.d.ts",
 			"!packages/data-ops/src/drizzle/migrations",

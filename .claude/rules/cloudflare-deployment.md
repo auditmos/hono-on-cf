@@ -1,29 +1,50 @@
 ---
 paths:
-  - "apps/*/wrangler.jsonc"
+  - "apps/*/cloudflare.config.ts"
+  - "apps/*/vite.config.mts"
+  - "apps/*/.dev.vars*"
   - ".github/workflows/**"
   - "scripts/deploy-target.ts"
   - "scripts/init-project.ts"
+  - "scripts/worker-config.ts"
 ---
 
 # Cloudflare Deployment Rules
 
+## One Config File, One CLI
+
+- `cloudflare.config.ts` is the only Worker configuration, and `cf` the only CLI that reads it. Never add a Wrangler config (`wrangler.jsonc`, `wrangler.toml`): `cf` ignores it, so an edit there does nothing. `scripts/worker-config.test.ts` fails when one exists
+- An environment is a `--mode`: `dev`, `staging`, `production`. Each case in the file is complete; spread `shared` for what they have in common
+- `production` is also the mode of a build that names none, so `vite.config.mts` refuses it unless `--mode production` is on the command line. Never loosen that guard: it is all that stops a bare `cf deploy` from shipping to production
+- A script that needs a setting evaluates the file with `loadWorker` from `scripts/worker-config.ts`, never with a regular expression
+
+## Secrets
+
+- Declare every secret in `secrets` in the config, and add its name to the three `.dev.vars*.example` files and `SECRET_ENV_KEYS`; tests check both. Never put one in `bindings.text()`: that is committed, and readable in the dashboard
+- `.dev.vars.<mode>` replaces `.dev.vars`; the two are never merged, so keep each file complete. The `db:*` scripts read the same files; never add a second one for them
+- `apps/data-service/.env` holds only the optional `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for `cf`, which reads the `.env` of the folder it runs in. One in the repository root does nothing
+- The staging and production examples hold no value: a placeholder there would be deployed
+- Three guards name a problem, never a value: `vite.config.mts` warns about an empty secret and an undeclared key in dev and in a build, `src/index.ts` keeps a deployed Worker from starting on an empty secret (Better Auth would sign with its published default), and `scripts/secret-files.test.ts` checks what git and agents may read
+- First deploy: `cf deploy --mode <env> --secrets-file .dev.vars.<env>`. It fails when a declared secret is missing from the file, but uploads an empty one as an empty string. It also uploads undeclared keys, expands `$NAME` inside values (write `\$`) and lets shell variables override the file
+- After that: `cf workers secrets update <NAME> --worker <worker> --type secret_text`, the value typed at the prompt or on standard input, never as `--text`. It is live at once, outside the canary
+- A new secret goes to every deployed Worker before the code that declares it is merged, or the pipeline's upload fails
+
 ## Hostname Separation
 
-- Each Worker MUST have its own subdomain. Never put two Workers on the same hostname via routes + custom_domain
-- API: `api-staging.example.com` (custom_domain) / `api.example.com` (custom_domain)
+- Each Worker MUST have its own subdomain. Never put two Workers on the same hostname via a `fetch` trigger + `domains`
+- API: `api-staging.example.com` (staging) / `api.example.com` (production), each in its environment's `domains`
 
 ## Custom Domains vs Routes
 
-- Prefer `custom_domain: true` over `routes` with `zone_name` — custom domains auto-create DNS records and SSL certs; routes require manual DNS setup
-- Routes with `zone_name` need a pre-existing proxied DNS record or requests fail with `ERR_NAME_NOT_RESOLVED`
+- Prefer `domains` over a `fetch` trigger — custom domains auto-create DNS records and SSL certs; routes require manual DNS setup
+- A `fetch` trigger's route needs a pre-existing proxied DNS record, or requests fail with `ERR_NAME_NOT_RESOLVED`
 
-```jsonc
+```ts
 // Good: auto-creates DNS + SSL
-"routes": [{ "pattern": "api.example.com", "custom_domain": true }]
+domains: ["api.example.com"],
 
 // Fragile: requires manual DNS record
-"routes": [{ "pattern": "api.example.com/*", "zone_name": "example.com" }]
+triggers: [triggers.fetch({ pattern: "api.example.com/*", zone: "example.com" })],
 ```
 
 ## HTTP→HTTPS Enforcement
@@ -38,17 +59,24 @@ paths:
 
 ## Deploys Go Through CI
 
-Never add a `deploy` script to a package. `wrangler deploy` replaces the running Worker in place, which skips the versioned upload, the canary and the readiness gate.
+Never add a `deploy` script to a package. `cf deploy` replaces the running Worker in place, which skips the versioned upload, the canary and the readiness gate.
 
 The pipeline in `.github/workflows/deploy.yml` is the only supported path:
 
 ```
-versions upload → versions deploy <id>@10 → gate on /health/ready → versions deploy <id>@100
+cf build --mode <env>
+cf workers versions create --prebuilt      # uploads, no traffic
+cf workers deployments create              # new 10%, previous 90%
+gate on /health/ready
+cf workers deployments create              # new 100%, or previous 100% when the gate fails
 ```
 
 - Trigger→environment routing lives in `scripts/deploy-target.ts` so it can be unit-tested, not in workflow YAML
 - Gate on the readiness probe, never liveness — liveness answers 200 from a Worker whose database is unreachable
 - Pin gate requests to the version under test with `Cloudflare-Workers-Version-Overrides`; at a 10% split an unpinned probe usually reaches the old version
+- A traffic split must add up to 100, so the canary names the previous version too. With no previous version the job stops before it uploads anything
+- The one exception is an environment that was never deployed: run `cf deploy` for it once by hand, with `--secrets-file`. Nothing refuses a second run, which would replace the live version without a canary
+- A version carries code, bindings and compatibility settings. It does not carry `domains`, `triggers` or `observability`, which only that first deploy applies. After changing `domains` or `triggers` run `cf workers triggers deploy --mode <env>`; `cf` has no command for `observability` alone, so change it in the dashboard as well
 - Any capability needing credentials degrades to a skip with a notice, never a failure
 
 ## Debugging "Too Many Redirects"

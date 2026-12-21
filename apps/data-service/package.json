@@ -3,19 +3,22 @@
 	"version": "0.0.0",
 	"private": true,
 	"license": "MIT",
+	"type": "module",
 	"scripts": {
-		"dev": "wrangler dev --env dev --port 8788",
-		"cf-typegen": "wrangler types --env-interface BaseEnv --env dev",
+		"dev": "cf dev --mode dev --port 8788",
+		"cf-typegen": "cf workers types --mode dev --output worker-configuration.d.ts",
 		"types": "tsc --noEmit",
 		"test": "vitest run",
 		"test:watch": "vitest"
 	},
 	"devDependencies": {
-		"@cloudflare/vitest-plugin": "^1.11.3",
+		"@cloudflare/vite-plugin": "^2.2.0",
+		"@cloudflare/vitest-plugin": "^1.13.0",
 		"@types/node": "^22.20.8",
+		"cf": "^1.2.0",
 		"typescript": "^5.9.3",
-		"vitest": "^5.1.2",
-		"wrangler": "^4.173.1"
+		"vite": "^8.4.4",
+		"vitest": "^5.1.2"
 	},
 	"dependencies": {
 		"@hono/zod-validator": "^0.7.6",
