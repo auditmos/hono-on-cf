@@ -84,7 +84,7 @@ curl -X POST http://localhost:8788/api/auth/sign-up/email \
 curl -X POST http://localhost:8788/api/auth/sign-in/email \
   -H "Content-Type: application/json" \
   -d '{"email":"user@example.com","password":"..."}'
-# → { "session": { "token": "abc123..." }, "user": { ... } }
+# → { "token": "abc123...", "user": { ... }, ... }
 
 # Use token on protected endpoints
 curl http://localhost:8788/clients/123 \
@@ -97,7 +97,7 @@ New accounts have `approved = false`. An admin must approve before protected end
 UPDATE auth_user SET approved = true WHERE email = 'user@example.com';
 ```
 
-Sessions don't expire automatically. Revoke by deleting from `auth_session`.
+A session expires after 400 days without use; using it renews it, at most once a day. Revoke one by deleting it from `auth_session`.
 
 ## Testing
 
