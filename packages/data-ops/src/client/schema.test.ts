@@ -102,6 +102,12 @@ describe("PaginationRequestSchema", () => {
 		const result = PaginationRequestSchema.safeParse({ offset: -1 });
 		expect(result.success).toBe(false);
 	});
+
+	// Postgres takes only a bigint for LIMIT and OFFSET.
+	it.each([{ limit: "1.5" }, { offset: "0.5" }, { offset: "1e300" }])("rejects %j", (query) => {
+		const result = PaginationRequestSchema.safeParse(query);
+		expect(result.success).toBe(false);
+	});
 });
 
 describe("IdParamSchema", () => {

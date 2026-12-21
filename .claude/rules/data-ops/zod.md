@@ -19,4 +19,4 @@ Schema naming (`Schema` / `RequestSchema` / `ResponseSchema`) is in this package
 - String formats are top-level: `z.email()`, `z.uuid()`, `z.url()` — not `z.string().email()`
 - Custom messages use `error`: `.refine(fn, { error: "…" })`; a string shorthand like `.min(1, "Required")` still works
 - `z.flattenError(err)` / `z.treeifyError(err)` instead of `err.flatten()` / `err.format()`
-- Query params arrive as strings: use `z.coerce.number()` (see `PaginationRequestSchema`)
+- Query params arrive as strings: use `z.coerce.number()`, with `.int()` for a limit, offset or count, since Postgres refuses a fraction (see `PaginationRequestSchema`)

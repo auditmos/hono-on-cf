@@ -409,6 +409,21 @@ describe("client handlers: request validation", () => {
 		expect(mockGetClients).not.toHaveBeenCalled();
 	});
 
+	// The database refuses these, so letting them through would answer 500.
+	it.each([
+		["limit", "1.5"],
+		["offset", "0.5"],
+		["offset", "1e300"],
+	])("GET / answers 400 VALIDATION on field %s for %s", async (field, value) => {
+		const app = await makeApp();
+
+		const res = await app.request(`/clients?${field}=${value}`);
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({ code: "VALIDATION", field });
+		expect(mockGetClients).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		["GET", undefined],
 		["PUT", JSON.stringify({ name: "Ada" })],

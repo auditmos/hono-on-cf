@@ -1,3 +1,4 @@
+import { drizzle } from "drizzle-orm/pg-proxy";
 import { getDb } from "../database/setup";
 import { InvariantError } from "../errors";
 
@@ -12,6 +13,27 @@ function stubInsertReturning(rows: unknown[]) {
 		insert: vi.fn(() => ({ values })),
 	} as unknown as ReturnType<typeof getDb>);
 }
+
+// Postgres promises no order without ORDER BY: an updated row moves, and a page
+// can repeat or skip one. The unique id settles two clients of the same name.
+describe("getClients", () => {
+	it("reads each page in one fixed order", async () => {
+		const statements: string[] = [];
+		const db = drizzle(async (sql) => {
+			statements.push(sql);
+			return { rows: [] };
+		});
+		vi.mocked(getDb).mockReturnValue(db as unknown as ReturnType<typeof getDb>);
+		const { getClients } = await import("./queries");
+
+		await getClients({ limit: 10, offset: 10 });
+
+		const page = statements.find((sql) => sql.includes("limit"));
+		expect(page).toMatch(
+			/order by "clients"\."surname", "clients"\."name", "clients"\."id" limit \$1 offset \$2$/,
+		);
+	});
+});
 
 describe("createClient", () => {
 	beforeEach(() => {
