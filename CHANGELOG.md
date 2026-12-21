@@ -1,3 +1,24 @@
+# [2.0.0](https://github.com/auditmos/hono-on-cf/compare/v1.17.2...v2.0.0) (2026-12-21)
+
+
+### Features
+
+* **cloudflare:** move from Wrangler to cf ([16619cf](https://github.com/auditmos/hono-on-cf/commit/16619cf12283350a1b4144878ee8ce66eddfc75f))
+
+
+### BREAKING CHANGES
+
+* **cloudflare:** the config is cloudflare.config.ts and the CLI is cf, which
+needs its own `pnpm exec cf auth login`. Secrets must be declared in the
+config's `secrets` to reach the Worker. .staging.vars and .production.vars are
+now .dev.vars.staging and .dev.vars.production, and they also hold the
+DATABASE_* values from packages/data-ops/.env.*, which nothing reads any more.
+sync-secrets.sh is gone: the first deploy uploads secrets with --secrets-file,
+and `cf workers secrets update` changes one. cf reads its credentials from
+apps/data-service/.env, not from the .env in the repository root.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
 ## [1.17.2](https://github.com/auditmos/hono-on-cf/compare/v1.17.1...v1.17.2) (2026-12-17)
 
 
