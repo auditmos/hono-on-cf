@@ -3,7 +3,8 @@
  * One-shot project bootstrap. Idempotent — safe to re-run.
  *
  * 1. Prompt once for kebab-case project name.
- * 2. Set the name in root package.json + apps/data-service/cloudflare.config.ts (skip if already set).
+ * 2. Set the name in root package.json, apps/data-service/cloudflare.config.ts and portless.json
+ *    (skip if already set).
  * 3. Warn if cloudflare.config.ts declares no Worker for staging / production.
  * 4. Create each environment's secrets file, and cf's .env, from its *.example (skip if exists).
  * 5. Print a next-steps checklist.
@@ -23,13 +24,17 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-type RenameTarget = { file: string; mode: "package-name" | "project-name-constant" };
+type RenameTarget = {
+	file: string;
+	mode: "package-name" | "project-name-constant" | "portless-app";
+};
 type RenameResult = "renamed" | "skipped" | "missing";
 type CopyResult = "copied" | "skipped" | "no-template";
 
 const RENAME_TARGETS: RenameTarget[] = [
 	{ file: "package.json", mode: "package-name" },
 	{ file: WORKER_CONFIG, mode: "project-name-constant" },
+	{ file: "portless.json", mode: "portless-app" },
 ];
 
 const REQUIRED_ENVIRONMENTS: Environment[] = ["staging", "production"];
@@ -124,12 +129,26 @@ function renameConstant(file: string, name: string): RenameResult {
 	return "renamed";
 }
 
+/** Sets the name the API's local URL is built from: `https://<name>.localhost`. */
+function renamePortlessApp(file: string, name: string): RenameResult {
+	const config = readJson<{ apps?: Record<string, { name?: string }> }>(file);
+	const app = config.apps?.[path.dirname(WORKER_CONFIG)];
+	if (!app) return "missing";
+	if (app.name === name) return "skipped";
+	app.name = name;
+	writeJson(file, config);
+	return "renamed";
+}
+
+const RENAME: Record<RenameTarget["mode"], (file: string, name: string) => RenameResult> = {
+	"package-name": renamePackageJson,
+	"project-name-constant": renameConstant,
+	"portless-app": renamePortlessApp,
+};
+
 function applyRename(target: RenameTarget, name: string): RenameResult {
 	const file = abs(target.file);
-	if (!fs.existsSync(file)) return "missing";
-	return target.mode === "package-name"
-		? renamePackageJson(file, name)
-		: renameConstant(file, name);
+	return fs.existsSync(file) ? RENAME[target.mode](file, name) : "missing";
 }
 
 // ── custom domain ────────────────────────────────────────────────────

@@ -1,0 +1,7 @@
+{
+	"apps": {
+		"apps/data-service": {
+			"name": "hono-on-cf"
+		}
+	}
+}

@@ -56,10 +56,16 @@ describe("no empty submodule file", () => {
 });
 
 describe("pinned Node version", () => {
-	it(".nvmrc pins a specific Node major", () => {
-		const nvmrc = read(".nvmrc").trim();
-		expect(nvmrc).toMatch(/^\d+/);
+	it(".nvmrc pins Node 24, the oldest major portless runs on", () => {
+		expect(read(".nvmrc").trim()).toBe("24");
 	});
+
+	it.each(["package.json", "apps/data-service/package.json", "packages/data-ops/package.json"])(
+		"%s types that same major",
+		(file) => {
+			expect(JSON.parse(read(file)).devDependencies["@types/node"]).toMatch(/^\^24(\.|$)/);
+		},
+	);
 
 	it("every workflow's setup-node step reads the pinned version, none float on lts/*", () => {
 		for (const workflow of ["checks.yml", "release.yml", "deps-update.yml", "compat-date.yml"]) {

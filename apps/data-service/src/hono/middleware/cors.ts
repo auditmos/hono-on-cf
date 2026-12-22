@@ -23,13 +23,24 @@ const getAllowedOrigins = (env: Env): string[] => {
 	return [];
 };
 
+/** `https://<labels>.localhost`, any port. Its characters leave out `*` and `?`, wildcards to Better Auth. */
+const LOCALHOST_ORIGIN = /^https:\/\/([a-z0-9_-]+\.)+localhost(:\d+)?$/i;
+
+/**
+ * True in dev for an origin portless serves, such as another project's frontend. CORS
+ * accepting an origin does not make Better Auth trust it, so both ask this.
+ */
+export const isPortlessOrigin = (env: Env, origin: string): boolean =>
+	env.CLOUDFLARE_ENV === "dev" && LOCALHOST_ORIGIN.test(origin) && URL.canParse(origin);
+
 export const createCorsMiddleware = () => {
 	return async (c: Context<{ Bindings: Env }>, next: Next) => {
 		const allowedOrigins = getAllowedOrigins(c.env);
 
 		const corsMiddleware = cors({
 			origin: (origin) => {
-				return allowedOrigins.includes(origin) ? origin : undefined;
+				const allowed = allowedOrigins.includes(origin) || isPortlessOrigin(c.env, origin);
+				return allowed ? origin : undefined;
 			},
 			allowMethods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
 			allowHeaders: ["Content-Type", "Authorization", "X-Requested-With"],

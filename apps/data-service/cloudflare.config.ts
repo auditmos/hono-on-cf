@@ -1,5 +1,11 @@
 import { bindings, defineConfig } from "cf/config";
 
+/**
+ * Node evaluates this file, but it is type-checked with the Worker, whose types leave Node's
+ * out: adding them would let Worker code use what the runtime does not have.
+ */
+declare const process: { env: Record<string, string | undefined> };
+
 /** Set by `pnpm run init-project`, which looks for this exact line. */
 const projectName = "hono-on-cf";
 
@@ -65,9 +71,15 @@ export default defineConfig(({ mode }) => {
 					// No `placement` here: the local runtime has no placement decision to make.
 					env: {
 						...secrets,
+						// `pnpm dev:portless` puts the URL it serves the API on in PORTLESS_URL. It wins
+						// over `.dev.vars`, which needs no edit. The request's own URL would not do:
+						// the Worker sees `http://` even when portless terminates TLS.
+						...(mode === "dev" && process.env.PORTLESS_URL
+							? { BETTER_AUTH_URL: bindings.text<string>(process.env.PORTLESS_URL) }
+							: {}),
 						CLOUDFLARE_ENV: bindings.text<string>("dev"),
 						SERVICE_NAME: bindings.text<string>(projectName),
-						// Local development uses a fixed localhost allowlist, so this stays empty.
+						// Dev's origins are in `src/hono/middleware/cors.ts`, so this stays empty.
 						ALLOWED_ORIGINS: bindings.text<string>(""),
 						RATE_LIMIT_AUTH: bindings.rateLimit({ namespace: "1001", simple: authLimit }),
 						RATE_LIMIT_HEALTH: bindings.rateLimit({ namespace: "1002", simple: healthLimit }),

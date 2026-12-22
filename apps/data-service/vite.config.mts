@@ -59,6 +59,14 @@ const localSecrets: Plugin = {
 export default defineConfig({
 	// The dev server does not read the `@/` alias from tsconfig.json unless told to.
 	resolve: { tsconfigPaths: true },
+	server: {
+		// portless (`pnpm dev:portless`) hands the port to use over in PORT.
+		port: Number(process.env.PORT) || 8788,
+		strictPort: true,
+		// Vite's own CORS accepts every localhost origin and answers preflights itself,
+		// which would hide the Worker's answer (`src/hono/middleware/cors.ts`).
+		cors: false,
+	},
 	plugins: [
 		requireMode,
 		localSecrets,
