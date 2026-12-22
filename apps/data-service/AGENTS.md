@@ -92,7 +92,7 @@ Split by sensitivity, not by convenience.
 **Versioned config** — `bindings.text()` in `cloudflare.config.ts`, per environment, so a change is reviewable in the pull request that makes it:
 - `CLOUDFLARE_ENV` - dev | staging | production
 - `SERVICE_NAME` - the project's name, reported by `/health/ready`; every environment takes it from `projectName`, which `init-project` sets
-- `ALLOWED_ORIGINS` - comma-separated origins (staging/production). Dev leaves it empty: `middleware/cors.ts` accepts three fixed localhost origins and any `https://*.localhost`, and only the latter are also trusted by Better Auth (`getTrustedOrigins`)
+- `ALLOWED_ORIGINS` - comma-separated origins (staging/production). Dev leaves it empty: `middleware/cors.ts` accepts three fixed localhost origins and any `https://*.localhost`, and only the latter are also trusted by Better Auth, as a request's origin and as a URL to redirect to (`isPortlessOrigin` decides for both)
 
 **Secrets** — `.dev.vars` locally, `.dev.vars.staging` and `.dev.vars.production` for a first deploy, and on each deployed Worker, never committed. The `db:*` scripts read the same files:
 - `DATABASE_HOST`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`

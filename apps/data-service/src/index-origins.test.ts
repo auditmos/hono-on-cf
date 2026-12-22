@@ -44,27 +44,37 @@ async function cors(worker: Worker, origin: string): Promise<string | null> {
 
 let caller = 0;
 
-async function signIn(worker: Worker, origin: string, body: object = {}): Promise<number> {
+/** The status of a request to Better Auth, `path` being relative to `/api/auth/`. */
+async function authStatus(
+	worker: Worker,
+	path: string,
+	init: RequestInit,
+	headers: Record<string, string>,
+): Promise<number> {
 	caller += 1;
 	const response = await worker.fetch(
-		new Request(`${BASE_URL}/api/auth/sign-in/email`, {
-			method: "POST",
+		new Request(`${BASE_URL}/api/auth/${path}`, {
+			...init,
 			headers: {
-				origin,
-				cookie: "a=b",
 				"content-type": "application/json",
 				// An address of its own for each call, so none meets the rate limit.
 				"cf-connecting-ip": `10.76.${caller >> 8}.${caller & 255}`,
+				...headers,
 			},
-			body: JSON.stringify({
-				email: "nobody@example.invalid",
-				password: "not-a-password",
-				...body,
-			}),
 		}),
 	);
 	return response.status;
 }
+
+const CREDENTIALS = { email: "nobody@example.invalid", password: "not-a-password" };
+
+const post = (path: string, body: object): [string, RequestInit] => [
+	path,
+	{ method: "POST", body: JSON.stringify(body) },
+];
+
+const signIn = (worker: Worker, origin: string): Promise<number> =>
+	authStatus(worker, ...post("sign-in/email", CREDENTIALS), { origin, cookie: "a=b" });
 
 const TRUSTED = 401;
 const NOT_TRUSTED = 403;
@@ -140,16 +150,100 @@ describe("in dev", () => {
 			expect(await signIn(worker, url)).toBe(TRUSTED);
 		},
 	);
-
-	it("a trusted origin can have its user sent back to itself, and nowhere else", async () => {
-		const worker = await start({ CLOUDFLARE_ENV: "dev" });
-		const origin = "https://web.localhost";
-		expect(await signIn(worker, origin, { callbackURL: `${origin}/home` })).toBe(TRUSTED);
-		expect(await signIn(worker, origin, { callbackURL: "https://example.com/home" })).toBe(
-			NOT_TRUSTED,
-		);
-	});
 });
+
+/**
+ * Every place Better Auth checks a URL in, besides the `Origin` header above: the request
+ * that carries the URL there, and its status once the URL is trusted.
+ */
+const POSITIONS: Record<string, { past: number; request: (url: string) => [string, RequestInit] }> =
+	{
+		"callbackURL of POST /sign-in/email": {
+			past: 401,
+			request: (callbackURL) => post("sign-in/email", { ...CREDENTIALS, callbackURL }),
+		},
+		"redirectTo of POST /request-password-reset": {
+			past: 400,
+			request: (redirectTo) =>
+				post("request-password-reset", { email: CREDENTIALS.email, redirectTo }),
+		},
+		"callbackURL of GET /verify-email": {
+			past: 302,
+			request: (url) => [`verify-email?token=x&callbackURL=${encodeURIComponent(url)}`, {}],
+		},
+		"callbackURL of GET /reset-password/:token": {
+			past: 302,
+			request: (url) => [`reset-password/x?callbackURL=${encodeURIComponent(url)}`, {}],
+		},
+	};
+
+/** The `Origin` header of the request that carries a URL of the given origin. */
+const SENDERS: Record<string, (origin: string) => string | undefined> = {
+	"from that origin": (origin) => origin,
+	"from another host": () => "https://app.localhost",
+	"from another port of a host": () => "https://web.localhost:4443",
+	"from the base URL": () => BASE_URL,
+	"without an Origin": () => undefined,
+};
+
+describe.each(["dev", "staging", "production"])(
+	"a URL Better Auth checks, on %s",
+	(environment) => {
+		const forms = [...ACCEPTED, ...REFUSED];
+		let worker: Worker;
+
+		beforeAll(async () => {
+			worker = await start({ CLOUDFLARE_ENV: environment, ALLOWED_ORIGINS: "https://example.com" });
+		});
+
+		/** What each form should answer: past the check in dev when CORS accepts its origin. */
+		const expected = (past: number) =>
+			forms.map((form) => [form, environment === "dev" && ACCEPTED.includes(form) ? past : 403]);
+
+		const cells = Object.keys(POSITIONS).flatMap((position) =>
+			Object.keys(SENDERS).map((sender) => [position, sender] as const),
+		);
+
+		it.each(cells)("%s, %s", async (position, sender) => {
+			const { past, request } = POSITIONS[position] ?? expect.unreachable();
+			const statuses = [];
+			for (const form of forms) {
+				const [path, init] = request(`${form}/path?a=b`);
+				const origin = SENDERS[sender]?.(form);
+				statuses.push([form, await authStatus(worker, path, init, origin ? { origin } : {})]);
+			}
+			expect(statuses).toEqual(expected(past));
+		});
+
+		it("Referer of a request with a cookie and no Origin", async () => {
+			const statuses = [];
+			for (const form of forms) {
+				const [path, init] = post("sign-in/email", CREDENTIALS);
+				const headers = { cookie: "a=b", referer: `${form}/path?a=b` };
+				statuses.push([form, await authStatus(worker, path, init, headers)]);
+			}
+			expect(statuses).toEqual(expected(401));
+		});
+
+		it("nothing but http and https, and no origin wrapped in another scheme", async () => {
+			for (const url of [
+				"blob:https://web.localhost/x",
+				"javascript:alert(1)",
+				"//web.localhost",
+			]) {
+				const [path, init] = post("sign-in/email", { ...CREDENTIALS, callbackURL: url });
+				expect(await authStatus(worker, path, init, {}), url).toBe(403);
+			}
+		});
+
+		it("a path, and a URL of the base URL's origin, stay trusted", async () => {
+			for (const url of ["/home", `${BASE_URL}/home`]) {
+				const [path, init] = post("sign-in/email", { ...CREDENTIALS, callbackURL: url });
+				expect(await authStatus(worker, path, init, {}), url).toBe(401);
+			}
+		});
+	},
+);
 
 describe.each(["staging", "production"])("on %s", (CLOUDFLARE_ENV) => {
 	const origin = "https://web.localhost";
