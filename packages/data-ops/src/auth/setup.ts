@@ -6,11 +6,14 @@ export const createBetterAuth = (config: {
 	database: BetterAuthOptions["database"];
 	secret?: BetterAuthOptions["secret"];
 	baseURL?: BetterAuthOptions["baseURL"];
+	trustedOrigins?: BetterAuthOptions["trustedOrigins"];
 }) => {
 	return betterAuth({
 		database: config.database,
 		secret: config.secret,
 		baseURL: config.baseURL,
+		// Added to the origin of `baseURL`, which is always trusted.
+		trustedOrigins: config.trustedOrigins,
 		// A failed query's message holds its parameters (a session token, an email).
 		logger: { log: logAuthEvent },
 		// Without it, the router prints an error that is not an `APIError` whole

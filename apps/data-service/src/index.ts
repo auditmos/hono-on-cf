@@ -3,7 +3,7 @@ import { setAuth } from "@repo/data-ops/auth/server";
 import { getDb, initDatabase } from "@repo/data-ops/database/setup";
 import { InvariantError, SECRET_ENV_KEYS } from "@repo/data-ops/errors";
 import { App } from "@/hono/app";
-import { assertCorsConfig } from "@/hono/middleware/cors";
+import { assertCorsConfig, getTrustedOrigins } from "@/hono/middleware/cors";
 
 /**
  * An empty secret uploads without an error, and Better Auth replaces an empty one with
@@ -33,6 +33,7 @@ export default class DataService extends WorkerEntrypoint<Env> {
 		setAuth({
 			secret: env.BETTER_AUTH_SECRET,
 			baseURL: env.BETTER_AUTH_URL,
+			trustedOrigins: (request) => getTrustedOrigins(env, request),
 			adapter: {
 				drizzleDb: getDb(),
 				provider: "pg",

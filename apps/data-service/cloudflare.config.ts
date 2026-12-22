@@ -79,7 +79,7 @@ export default defineConfig(({ mode }) => {
 							: {}),
 						CLOUDFLARE_ENV: bindings.text<string>("dev"),
 						SERVICE_NAME: bindings.text<string>(projectName),
-						// Local development uses a fixed localhost allowlist, so this stays empty.
+						// Dev's origins are in `src/hono/middleware/cors.ts`, so this stays empty.
 						ALLOWED_ORIGINS: bindings.text<string>(""),
 						RATE_LIMIT_AUTH: bindings.rateLimit({ namespace: "1001", simple: authLimit }),
 						RATE_LIMIT_HEALTH: bindings.rateLimit({ namespace: "1002", simple: healthLimit }),
