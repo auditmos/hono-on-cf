@@ -227,6 +227,13 @@ describe("configuration splits by sensitivity, not by convenience", () => {
 			expect((await worker("dev")).env?.BETTER_AUTH_URL).toEqual({ type: "secret" });
 		});
 
+		it.each(["test", undefined])("stays a secret in mode %s, no dev server's", async (mode) => {
+			vi.stubEnv("PORTLESS_URL", url);
+			const { default: config } = await import("../apps/data-service/cloudflare.config");
+			const { env } = (await config({ mode, isPreview: false })).worker;
+			expect(env.BETTER_AUTH_URL).toEqual({ type: "secret" });
+		});
+
 		it.each(SERVER_ENVIRONMENTS)("stays a secret on %s either way", async (name) => {
 			for (const value of [url, undefined]) {
 				vi.stubEnv("PORTLESS_URL", value);

@@ -6,7 +6,7 @@ import { bindings, defineConfig } from "cf/config";
  */
 declare const process: { env: Record<string, string | undefined> };
 
-/** Set by `pnpm run init-project`,which looks for this exact line. */
+/** Set by `pnpm run init-project`, which looks for this exact line. */
 const projectName = "hono-on-cf";
 
 /** What every environment has in common. Each one spreads it in; nothing is inherited implicitly. */
