@@ -1,3 +1,20 @@
+# [2.1.0](https://github.com/auditmos/hono-on-cf/compare/v2.0.2...v2.1.0) (2026-12-22)
+
+
+### Bug Fixes
+
+* **auth:** trust *.localhost URLs in dev wherever a request carries them ([#76](https://github.com/auditmos/hono-on-cf/issues/76)) ([37ca359](https://github.com/auditmos/hono-on-cf/commit/37ca359b1f39d2c32f51524d905615169c28cd86))
+* **config:** restore a comment and test the dev-only PORTLESS_URL guard ([#76](https://github.com/auditmos/hono-on-cf/issues/76)) ([4b99db1](https://github.com/auditmos/hono-on-cf/commit/4b99db14310ccfa7f999f782f56bf5e661bad547))
+* **dev:** leave CORS to the Worker and give PORTLESS=0 a script to run ([#76](https://github.com/auditmos/hono-on-cf/issues/76)) ([44cc254](https://github.com/auditmos/hono-on-cf/commit/44cc254baea84f71efd422833986eae8c1a5fa01))
+
+
+### Features
+
+* **auth:** accept and trust https://*.localhost origins in dev ([#76](https://github.com/auditmos/hono-on-cf/issues/76)) ([786cb88](https://github.com/auditmos/hono-on-cf/commit/786cb886196ea07dc5af740bdf1740e72882f0b8))
+* **auth:** take the dev base URL from PORTLESS_URL ([#76](https://github.com/auditmos/hono-on-cf/issues/76)) ([387d9fb](https://github.com/auditmos/hono-on-cf/commit/387d9fbfac27228b5212f2d5fcb26b5986b072b0))
+* **dev:** add dev:portless, on Node 24, with the port in the Vite config ([#76](https://github.com/auditmos/hono-on-cf/issues/76)) ([48bf7da](https://github.com/auditmos/hono-on-cf/commit/48bf7da5cdf3510bbb4553733c0e873c348dd23b))
+* **init-project:** name the portless app after the project ([#76](https://github.com/auditmos/hono-on-cf/issues/76)) ([da74fb8](https://github.com/auditmos/hono-on-cf/commit/da74fb8ef3e910e3b1788ed1387591272e76d34b))
+
 ## [2.0.2](https://github.com/auditmos/hono-on-cf/compare/v2.0.1...v2.0.2) (2026-12-21)
 
 
