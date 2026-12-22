@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import viteConfig from "../apps/data-service/vite.config.mts";
 import {
 	ENVIRONMENTS,
@@ -29,6 +29,15 @@ const CF_OPTIONS = {
 } as const;
 
 const worker = (environment: Environment) => loadWorker(join(ROOT, WORKER_CONFIG), environment);
+
+// The dev config reads it, and a shell started by portless has it set.
+beforeEach(() => {
+	vi.stubEnv("PORTLESS_URL", undefined);
+});
+
+afterEach(() => {
+	vi.unstubAllEnvs();
+});
 
 /** Environments that run on Cloudflare's network, as opposed to the local dev runtime. */
 const SERVER_ENVIRONMENTS = ["staging", "production"] as const;
@@ -203,6 +212,27 @@ describe("configuration splits by sensitivity, not by convenience", () => {
 
 	it.each(ENVIRONMENTS)("lists exactly the declared secrets in %s's template", (name) => {
 		expect(secretTemplateKeys(name).toSorted()).toEqual(SECRET_KEYS.toSorted());
+	});
+
+	describe("BETTER_AUTH_URL under portless, which puts the app's URL in PORTLESS_URL", () => {
+		const url = "https://hono-on-cf.localhost";
+
+		it("is that URL in dev, so .dev.vars needs no edit", async () => {
+			vi.stubEnv("PORTLESS_URL", url);
+			expect((await worker("dev")).env?.BETTER_AUTH_URL).toEqual({ type: "text", value: url });
+		});
+
+		it.each(["", undefined])("stays a secret in dev when PORTLESS_URL is %j", async (unset) => {
+			vi.stubEnv("PORTLESS_URL", unset);
+			expect((await worker("dev")).env?.BETTER_AUTH_URL).toEqual({ type: "secret" });
+		});
+
+		it.each(SERVER_ENVIRONMENTS)("stays a secret on %s either way", async (name) => {
+			for (const value of [url, undefined]) {
+				vi.stubEnv("PORTLESS_URL", value);
+				expect((await worker(name)).env?.BETTER_AUTH_URL).toEqual({ type: "secret" });
+			}
+		});
 	});
 
 	it("types the environment from the config itself", () => {
