@@ -21,6 +21,11 @@ describe("pnpm dev:portless", () => {
 		expect(rootPackage.devDependencies.portless).toBe("0.19.0");
 	});
 
+	// With PORTLESS=0, portless runs the `dev` script of the folder it is in, and fails without one.
+	it("has a root dev script to fall back on when it is bypassed", () => {
+		expect(rootPackage.scripts.dev).toBe("pnpm run dev:data-service");
+	});
+
 	// Left to itself, portless names the app after its package: `data-service` in every project.
 	it("serves the API under the project's name", () => {
 		expect(JSON.parse(read("portless.json"))).toEqual({
@@ -45,7 +50,7 @@ describe("pnpm dev:portless", () => {
 	});
 });
 
-describe("the dev server's port", () => {
+describe("the dev server", () => {
 	afterEach(() => {
 		vi.unstubAllEnvs();
 	});
@@ -62,12 +67,17 @@ describe("the dev server's port", () => {
 		["unset", undefined, 8788],
 		["empty", "", 8788],
 		["4123", "4123", 4123],
-	])("with PORT %s", async (_label, port, expected) => {
+	])("listens on the right port with PORT %s", async (_label, port, expected) => {
 		// strictPort: a taken port fails, where Vite would move to the next one unnoticed.
-		expect(await serverWith(port)).toEqual({ port: expected, strictPort: true });
+		expect(await serverWith(port)).toMatchObject({ port: expected, strictPort: true });
 	});
 
-	it("is not set by the dev script, whose flag would win over PORT", () => {
+	// Vite's default accepts every `http://*.localhost` origin, whatever the Worker answers.
+	it("leaves CORS to the Worker", async () => {
+		expect(await serverWith(undefined)).toMatchObject({ cors: false });
+	});
+
+	it("gets no port from the dev script, whose flag would win over PORT", () => {
 		const { scripts } = JSON.parse(read("apps/data-service/package.json")) as PackageJson;
 		expect(scripts.dev).toBe("cf dev --mode dev");
 	});

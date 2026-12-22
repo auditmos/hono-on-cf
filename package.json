@@ -5,6 +5,7 @@
 	"scripts": {
 		"prepare": "simple-git-hooks",
 		"setup": "pnpm i",
+		"dev": "pnpm run dev:data-service",
 		"dev:data-service": "pnpm run --filter data-service dev",
 		"dev:portless": "portless",
 		"db:generate:dev": "pnpm run --filter data-ops db:generate:dev",
