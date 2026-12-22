@@ -1,6 +1,7 @@
 import { execFileSync, type SpawnSyncReturns, spawnSync } from "node:child_process";
 import {
 	cpSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -143,9 +144,8 @@ describe.runIf(isUnbound)("a run whose answers are piped, not typed", () => {
 		projects.push(root);
 		const app = dirname(WORKER_CONFIG);
 		mkdirSync(join(root, app), { recursive: true });
-		for (const file of ["package.json", join(app, "package.json"), WORKER_CONFIG]) {
-			cpSync(join(ROOT, file), join(root, file));
-		}
+		const files = ["package.json", "portless.json", join(app, "package.json"), WORKER_CONFIG];
+		for (const file of files) cpSync(join(ROOT, file), join(root, file));
 		cpSync(join(ROOT, "scripts"), join(root, "scripts"), { recursive: true });
 		symlinkSync(join(DATA_SERVICE, "node_modules"), join(root, app, "node_modules"));
 		return root;
@@ -199,6 +199,26 @@ describe.runIf(isUnbound)("a run whose answers are piped, not typed", () => {
 		expect(second.status).toBe(0);
 		expect(second.config).toBe(first.config);
 	}, 130_000);
+
+	it("gives the project's name to its portless URL, once", () => {
+		const first = run("my-app\n");
+		const file = join(first.root, "portless.json");
+		const content = readFileSync(file, "utf8");
+		expect(JSON.parse(content)).toEqual({ apps: { "apps/data-service": { name: "my-app" } } });
+
+		const second = run("my-app\n", first.root);
+		expect(second.stdout).toContain("· portless.json (skipped)");
+		expect(readFileSync(file, "utf8")).toBe(content);
+	}, 130_000);
+
+	it("reports a missing portless.json and carries on", () => {
+		const root = copyTemplate();
+		rmSync(join(root, "portless.json"));
+		const { status, stdout } = run("my-app\n", root);
+		expect(stdout).toContain("✗ portless.json (missing)");
+		expect(existsSync(join(root, "portless.json"))).toBe(false);
+		expect(status).toBe(0);
+	}, 70_000);
 
 	it("names the README step that deletes the example domain", () => {
 		const { stdout } = run("my-app\n");
