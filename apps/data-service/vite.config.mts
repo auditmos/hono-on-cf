@@ -59,6 +59,8 @@ const localSecrets: Plugin = {
 export default defineConfig({
 	// The dev server does not read the `@/` alias from tsconfig.json unless told to.
 	resolve: { tsconfigPaths: true },
+	// portless (`pnpm dev:portless`) hands the port to use over in PORT.
+	server: { port: Number(process.env.PORT) || 8788, strictPort: true },
 	plugins: [
 		requireMode,
 		localSecrets,
