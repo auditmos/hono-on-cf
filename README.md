@@ -9,14 +9,14 @@ Modular API template on Cloudflare Workers.
 1. Click **Use this template** on GitHub (or `gh repo create --template`).
 2. `pnpm install`.
 3. `pnpm run init-project` — prompts for a kebab-case project name and a custom domain, then:
-   - names the project in root `package.json` and in `apps/data-service/cloudflare.config.ts`, where the name becomes part of each Worker's name and the `service` that `/health/ready` reports
+   - names the project in root `package.json`, in `apps/data-service/cloudflare.config.ts`, where the name becomes part of each Worker's name and the `service` that `/health/ready` reports, and in `portless.json`, where it becomes the [local URL](#named-local-urls)
    - binds `api-staging.<domain>` and `api.<domain>` as **custom domains** (which create their own DNS records and certificates, unlike route patterns) and points `ALLOWED_ORIGINS` at the same domain
    - creates each environment's secrets file, `apps/data-service/.dev.vars{,.staging,.production}`, and `apps/data-service/.env`, from the `.example` beside it
 
    Idempotent — re-runnable, never overwrites filled-in files. Leave the domain blank to decide later; deploys stay blocked until one is bound. The script's "Next steps" output lists every field that still needs a value.
 4. Provision a Neon database and fill in the `.dev.vars*` files created above, one per environment: `DATABASE_HOST/USERNAME/PASSWORD`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`) and `BETTER_AUTH_URL`. `DATABASE_HOST` is more than the host: it includes the database name and SSL mode, as in `ep-xxx.region.aws.neon.tech/neondb?sslmode=require`.
 5. Run `pnpm run setup && pnpm run db:generate:dev && pnpm run db:migrate:dev`.
-6. Start dev: `pnpm run dev:data-service` (port 8788).
+6. Start dev: `pnpm run dev:data-service` (port 8788), or `pnpm dev:portless` for a [named URL](#named-local-urls).
 7. *(Optional, when you're done with the demo)* delete the example `client` domain: `packages/data-ops/src/client/`, `apps/data-service/src/hono/handlers/client-handlers.ts` + matching service/test. Then start modelling your own domain.
 
 See [Setup](#setup) and [Deployment](#deployment) below for the full dev/deploy loop.
@@ -32,6 +32,8 @@ Stack: [Hono](https://hono.dev), [Better Auth](https://www.better-auth.com/docs/
 
 ## Setup
 
+Requires Node 24 or later (`.nvmrc`) and pnpm.
+
 ```bash
 pnpm run setup
 ```
@@ -42,7 +44,18 @@ Installs all dependencies. `packages/data-ops` has no compile step — it is con
 
 ```bash
 pnpm run dev:data-service      # Hono API (port 8788)
+pnpm dev:portless              # the same, at https://<name>.localhost
 ```
+
+### Named local URLs
+
+`pnpm dev:portless` is optional. It starts the same dev server behind [portless](https://portless.sh), at `https://<name>.localhost`, where `<name>` is the project name `init-project` set in `portless.json`. Several projects can then run at once, and a linked git worktree gets a URL of its own, `https://<branch>.<name>.localhost`.
+
+- **The first run asks for `sudo`**, to listen on port 443, and adds a local certificate authority to your system's trust store, which may show a prompt too.
+- **Better Auth's base URL** is the URL in use, whatever `BETTER_AUTH_URL` in `.dev.vars` says.
+- **A frontend at any `https://*.localhost`** can call the API and sign in: in dev, CORS accepts it and Better Auth trusts it.
+- **`PORTLESS=0 pnpm dev:portless`** bypasses the proxy: the API is on port 8788 again.
+- **`pnpm exec portless clean`** undoes the setup: it removes portless's state and its certificate authority.
 
 ### Database Migrations
 

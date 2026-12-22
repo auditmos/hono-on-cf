@@ -20,6 +20,7 @@ Each has its own `AGENTS.md` with package-specific patterns. Every coding agent 
 ```bash
 pnpm run setup                    # install dependencies
 pnpm run dev:data-service         # API dev (port 8788)
+pnpm dev:portless                 # API dev at https://<name>.localhost (opt-in)
 pnpm run init-project             # bootstrap: name, custom domain, env files
 pnpm run db:seed:dev / db:seed:staging / db:seed:production
 pnpm run lint                     # check all (formatting + linting)
@@ -28,6 +29,8 @@ pnpm run test                     # run all tests
 pnpm run test:watch               # watch mode
 pnpm run test:coverage            # with coverage report
 ```
+
+`pnpm dev:portless` serves the dev server through portless, under the name in `portless.json`. Its first run asks for `sudo` (port 443) and adds a local certificate authority to the system trust store, so leave that run to a person. `PORTLESS=0` bypasses the proxy; `pnpm exec portless clean` undoes the setup. CI, builds and deploys never use it.
 
 ## Verification
 

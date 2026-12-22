@@ -28,6 +28,18 @@ describe("pnpm dev:portless", () => {
 		});
 	});
 
+	it.each(["README.md", "AGENTS.md"])("is documented in %s, with its way out", (file) => {
+		const doc = read(file);
+		for (const text of ["pnpm dev:portless", "sudo", "certificate", "PORTLESS=0"]) {
+			expect(doc).toContain(text);
+		}
+		expect(doc).toContain("portless clean");
+	});
+
+	it("needs the Node version README.md names", () => {
+		expect(read("README.md")).toContain(`Node ${read(".nvmrc").trim()}`);
+	});
+
 	it.each(readdirSync(join(ROOT, WORKFLOWS)))("is not used by the workflow %s", (workflow) => {
 		expect(read(join(WORKFLOWS, workflow))).not.toContain("portless");
 	});

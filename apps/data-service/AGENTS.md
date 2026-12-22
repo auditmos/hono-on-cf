@@ -68,8 +68,10 @@ clients.post("/", requireAuth(), validate("json", ClientCreateRequestSchema), ha
 ## Dev
 
 ```bash
-pnpm run dev                # local dev server (port 8788)
+pnpm run dev                # local dev server (port 8788, or PORT when set)
 ```
+
+The port is `server.port` in `vite.config.mts`; a taken one fails the start. Never pass `--port` in the script: it would win over the `PORT` that portless (`pnpm dev:portless` in the root) hands over.
 
 Deployment is CI-only — see the Deployment section of the root `AGENTS.md`. This package intentionally has no `deploy` script: a local `cf deploy` replaces the running Worker in place, skipping the versioned upload, the canary and the readiness gate the pipeline is built around.
 
@@ -90,11 +92,11 @@ Split by sensitivity, not by convenience.
 **Versioned config** — `bindings.text()` in `cloudflare.config.ts`, per environment, so a change is reviewable in the pull request that makes it:
 - `CLOUDFLARE_ENV` - dev | staging | production
 - `SERVICE_NAME` - the project's name, reported by `/health/ready`; every environment takes it from `projectName`, which `init-project` sets
-- `ALLOWED_ORIGINS` - comma-separated origins (staging/production; dev uses a fixed localhost list)
+- `ALLOWED_ORIGINS` - comma-separated origins (staging/production). Dev leaves it empty: `middleware/cors.ts` accepts three fixed localhost origins and any `https://*.localhost`, and only the latter are also trusted by Better Auth (`getTrustedOrigins`)
 
 **Secrets** — `.dev.vars` locally, `.dev.vars.staging` and `.dev.vars.production` for a first deploy, and on each deployed Worker, never committed. The `db:*` scripts read the same files:
 - `DATABASE_HOST`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`
-- `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` - Better Auth config
+- `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` - Better Auth config. Under `pnpm dev:portless` the `dev` config declares `BETTER_AUTH_URL` as text instead, with the URL from `PORTLESS_URL`
 
 `cloudflare.config.ts` names each of them with `bindings.secret()`, never a value. An upload fails while one is not set on the Worker, so a forgotten secret stops the rollout instead of surfacing as a 500. An empty one uploads, so `src/index.ts` refuses to start on it outside `dev`; locally the dev server only warns.
 
