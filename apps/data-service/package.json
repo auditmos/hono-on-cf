@@ -12,18 +12,18 @@
 		"test:watch": "vitest"
 	},
 	"devDependencies": {
-		"@cloudflare/vite-plugin": "^2.2.0",
-		"@cloudflare/vitest-plugin": "^1.13.0",
+		"@cloudflare/vite-plugin": "^2.2.3",
+		"@cloudflare/vitest-plugin": "^1.13.2",
 		"@types/node": "^24.19.5",
-		"cf": "^1.2.0",
+		"cf": "^1.4.0",
 		"typescript": "^5.9.3",
-		"vite": "^8.4.4",
+		"vite": "^8.4.6",
 		"vitest": "^5.1.2"
 	},
 	"dependencies": {
 		"@hono/zod-validator": "^0.7.6",
 		"@repo/data-ops": "workspace:*",
-		"hono": "^4.13.27",
+		"hono": "^4.13.28",
 		"zod": "^4.6.7"
 	}
 }
