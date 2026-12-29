@@ -50,7 +50,7 @@ function collectSteps(workflow: {
 	return Object.values(workflow.jobs ?? {}).flatMap((job) => job.steps ?? []);
 }
 
-// One file holds the checks, under the names all four templates share: workflow
+// One file holds the checks, under the names all five templates share: workflow
 // `CI`, job `checks` / `Checks`. A branch protection rule or a bot that names
 // one of them works in every repository.
 describe("CI workflow", () => {
@@ -135,7 +135,7 @@ describe("workflows that push nothing through git", () => {
 // The weekly job checks nothing itself. A check that failed there ended the job
 // before the pull request existed, so the bump reached nobody. The pull request
 // always opens, and the CI workflow runs on its branch, where a failure is a
-// red check on a diff. The same job runs in all four templates.
+// red check on a diff. The same job runs in all five templates.
 describe("dependency bump workflow", () => {
 	const workflow = readWorkflow("deps-update.yml");
 	const raw = readFileSync(join(WORKFLOWS_DIR, "deps-update.yml"), "utf8");
@@ -153,6 +153,17 @@ describe("dependency bump workflow", () => {
 			"pnpm run --if-present deps:sync",
 		]);
 		expect(open).toBeGreaterThan(indexOfRun("deps:sync"));
+	});
+
+	// The bump installs releases nobody has reviewed, and their install scripts run.
+	it("gives the job that installs packages no token that can write", () => {
+		const [bump = "", openPr = ""] = raw.split(/^ {2}open-pr:$/m);
+		expect(bump).toMatch(/^permissions:\n {2}contents: read$/m);
+		expect(bump).toContain("persist-credentials: false");
+		expect(bump).not.toMatch(/^\s*[\w-]+:\s*write/m);
+		expect(bump).not.toContain("secrets.");
+		expect(openPr).toMatch(/^ {6}contents: write$/m);
+		expect(openPr).not.toMatch(/uses: (pnpm\/|actions\/setup-node)|run: (pnpm|npm|npx|node)\b/);
 	});
 
 	it("runs no check that could stop the pull request from opening", () => {
@@ -181,7 +192,7 @@ describe("dependency bump workflow", () => {
 		// until someone approves it. A dispatched run needs no approval.
 		const dispatch = indexOfRun("gh workflow run ci.yml --ref chore/deps-update");
 		expect(dispatch).toBeGreaterThan(open);
-		expect(workflow.permissions?.actions).toBe("write");
+		expect(workflow.jobs["open-pr"].permissions?.actions).toBe("write");
 	});
 
 	it("comments on a pull request it updated, so the owner hears of it again", () => {
