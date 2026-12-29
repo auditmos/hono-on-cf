@@ -350,8 +350,10 @@ describe("deploy workflow", () => {
 	it("deploys the environment the dispatch named, under that environment's protection rules", () => {
 		expect(jobs.deploy?.needs).toContain("guard");
 		expect(jobs.deploy?.environment).toBe(expression("inputs.environment"));
-		// A skipped job shows a `needs` expression in its name unevaluated.
-		expect(jobs.deploy?.name).toBe(`Deploy ${expression("inputs.environment")}`);
+		// A skipped job shows an expression in its name unevaluated, so the run's
+		// title names the environment and the job's name holds none.
+		expect(deploy["run-name"]).toBe(`Deploy ${expression("inputs.environment")}`);
+		expect(jobs.deploy?.name).toBe("Deploy");
 	});
 });
 

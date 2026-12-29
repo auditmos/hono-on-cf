@@ -1,4 +1,8 @@
 name: Deploy
+# The run's title names the environment. A job's name cannot: the credentials
+# guard skips the deploy job on a clone without secrets, and a skipped job shows
+# an expression in its name as written.
+run-name: Deploy ${{ inputs.environment }}
 
 # Only a dispatch starts a deploy, never a push. release.yml sends one once the
 # checks and the release succeeded: staging from main after every merge, and
@@ -93,9 +97,7 @@ jobs:
           pnpm exec tsx scripts/deploy-target.ts --environment "$DEPLOY_ENV" >> "$GITHUB_OUTPUT"
 
   deploy:
-    # Named from the input, not a `guard` output: a skipped job would show that
-    # expression unevaluated.
-    name: Deploy ${{ inputs.environment }}
+    name: Deploy
     needs: guard
     if: needs.guard.outputs.configured == 'true'
     runs-on: ubuntu-latest
