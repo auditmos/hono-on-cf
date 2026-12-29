@@ -41,7 +41,7 @@ Business logic layer.
 
 Secrets live in one file per environment, `.dev.vars`, `.dev.vars.staging` and `.dev.vars.production`: see [Secrets files](../../README.md#secrets-files).
 
-`.env` is for the `cf` CLI only: an optional `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, used instead of `pnpm exec cf auth login`.
+`.env` is for the `cf` CLI only: an optional `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, used instead of `pnpm --filter data-service exec cf auth login`.
 
 ### Types
 
