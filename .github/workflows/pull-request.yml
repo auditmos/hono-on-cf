@@ -2,9 +2,14 @@ name: Pull request
 
 on:
   pull_request:
+  # Reachable via `gh workflow run pull-request.yml --ref <branch>`. GitHub parks
+  # the `pull_request` run of a pull request GITHUB_TOKEN opened until someone
+  # approves it. A dispatched run needs no approval, so deps-update.yml starts
+  # this workflow on its branch and its pull request shows the same checks.
+  workflow_dispatch:
 
 concurrency:
-  group: pull-request-${{ github.event.pull_request.number }}
+  group: pull-request-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
