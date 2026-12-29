@@ -121,6 +121,49 @@ describe("a mode has to be chosen on purpose", () => {
 	}, 70_000);
 });
 
+describe("the deploy scripts", () => {
+	const scriptsOf = (manifest: string): Record<string, string> =>
+		JSON.parse(read(manifest)).scripts;
+
+	it.each(SERVER_ENVIRONMENTS)("deploy:%s names its own environment with --mode", (environment) => {
+		expect(scriptsOf("apps/data-service/package.json")[`deploy:${environment}`]).toBe(
+			`cf deploy --mode ${environment}`,
+		);
+		expect(scriptsOf("package.json")[`deploy:${environment}:data-service`]).toBe(
+			`pnpm run --filter data-service deploy:${environment}`,
+		);
+	});
+
+	// The first deploy's command, as the README gives it: the flag has to get through both
+	// scripts, and its path is read from the app's folder.
+	it.each(SERVER_ENVIRONMENTS)(
+		"deploy:%s:data-service takes a secrets file, and builds that environment",
+		(environment) => {
+			const deploy = (file: string) =>
+				spawnSync(
+					"pnpm",
+					["run", `deploy:${environment}:data-service`, "--dry-run", "--secrets-file", file],
+					{
+						...CF_OPTIONS,
+						cwd: ROOT,
+						// Credentials nobody has: were `--dry-run` ever lost, nothing could be uploaded.
+						env: {
+							...CF_OPTIONS.env,
+							CLOUDFLARE_ACCOUNT_ID: "invalid",
+							CLOUDFLARE_API_TOKEN: "invalid",
+						},
+					},
+				);
+			const { status, stdout, stderr } = deploy(`.dev.vars.${environment}.example`);
+			expect(status, stdout + stderr).toBe(0);
+			expect(stdout + stderr).toContain(`env.CLOUDFLARE_ENV ("${environment}")`);
+			expect(stdout + stderr).toContain("--dry-run: exiting now.");
+			expect(deploy(".dev.vars.missing").status).toBeGreaterThan(0);
+		},
+		180_000,
+	);
+});
+
 /**
  * Values that stay secrets: database connection credentials, the Better Auth
  * signing secret, and the deployment target's public base URL. The base URL is
@@ -150,9 +193,7 @@ function secretTemplateKeys(environment: Environment): string[] {
 }
 
 describe("every environment survives a config dry-run", () => {
-	// The deploy pipeline builds, then uploads versions rather than replacing the
-	// running Worker, so this runs the commands the pipeline actually issues. Needs
-	// no credentials: it bundles and validates without reaching the platform.
+	// Needs no credentials: it bundles and validates without reaching the platform.
 	const cf = (...args: string[]): string => execFileSync(CF, args, CF_OPTIONS);
 
 	it.each(ENVIRONMENTS)(

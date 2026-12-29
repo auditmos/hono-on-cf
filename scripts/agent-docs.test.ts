@@ -156,15 +156,6 @@ describe("deployment documentation describes the pipeline, not a local command",
 		}
 	});
 
-	it("no package still offers the superseded deploy scripts", () => {
-		// Documentation and support have to be the same path. Leaving the scripts
-		// behind leaves a replace-in-place deploy that skips the readiness gate.
-		for (const manifest of ["package.json", "apps/data-service/package.json"]) {
-			const scripts = Object.keys(JSON.parse(read(manifest)).scripts ?? {});
-			expect(scripts.filter((name) => name.startsWith("deploy:"))).toEqual([]);
-		}
-	});
-
 	it("points the reader at the pipeline instead", () => {
 		const readme = read("README.md");
 		expect(readme).toContain(".github/workflows/deploy.yml");

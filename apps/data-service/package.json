@@ -6,6 +6,8 @@
 	"type": "module",
 	"scripts": {
 		"dev": "cf dev --mode dev",
+		"deploy:staging": "cf deploy --mode staging",
+		"deploy:production": "cf deploy --mode production",
 		"cf-typegen": "cf workers types --mode dev",
 		"types": "pnpm run cf-typegen && tsc --noEmit",
 		"test": "vitest run",
