@@ -137,6 +137,14 @@ pnpm run deploy:production:data-service
 
 Each script builds the Worker for its environment and runs Cloudflare's `cf deploy`, which moves all traffic to the new version at once. Nothing checks that version or goes back to the previous one for you, so deploy to staging first and check [each deploy](#later-deploys) yourself. No push, merge or release deploys anything.
 
+Options go straight after the script's name, without a `--`. This one builds and checks everything but uploads nothing:
+
+```bash
+pnpm run deploy:staging:data-service --dry-run
+```
+
+The scripts refuse a `--` anywhere among the options and deploy nothing: `cf` ignores whatever follows one, so `-- --dry-run` would deploy for real.
+
 ### First deploy
 
 1. Bind a custom domain in `apps/data-service/cloudflare.config.ts`: `pnpm run init-project` prompts for one. The deploy creates its DNS record and certificate. Set `ALLOWED_ORIGINS` there too if `init-project` did not: until then it holds a placeholder, and browsers on your own domain are refused.

@@ -26,3 +26,19 @@ One way to deploy across the templates means that what someone learns in one wor
 - `cf deploy` moves all traffic at once. The 10% canary, the readiness gate and the automatic rollback are gone: whoever deploys checks `GET /health/ready` and, if it fails, deploys the last commit that worked.
 - Nothing makes a deploy wait for the checks or for a reviewer. A merge to `main` still runs the checks and cuts the release, but a deploy takes whatever is checked out.
 - An environment without a custom domain is no longer refused.
+
+## The scripts refuse `--`
+
+2026-12-29, [#88](https://github.com/auditmos/hono-on-cf/issues/88)
+
+A deploy script given an argument that is exactly `--`, wherever it stands, exits non-zero before anything is built, and says that nothing was deployed. Each script runs `node deploy.ts --mode <env>` (`apps/data-service/deploy.ts`), which checks the arguments and then runs `cf deploy` with them unchanged.
+
+pnpm passes a `--` on to the script, and `cf` ignores everything after it. With a bare `cf deploy --mode <env>`, `pnpm run deploy:staging:data-service -- --dry-run` therefore deployed for real, and `-- --secrets-file <file>` deployed without the file.
+
+Alternatives considered:
+
+- Pass the options after `--` on to `cf`. Refused instead: the scripts would then guess what was meant, on a command that moves all traffic.
+- Only document it. Whoever types the `--` learns of it after the deploy.
+- Check in `vite.config.mts`, beside the guard against a build without a mode. It runs only once the build has started, and `cf` does not hand it what follows the `--`.
+
+This is where the scripts differ from the other templates', which call `cf deploy` directly. The names and the options are the same, so what someone learns in one still works in the others. Only a `--` behaves differently: refused here, ignored there.

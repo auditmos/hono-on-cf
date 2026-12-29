@@ -1,6 +1,7 @@
 ---
 paths:
   - "apps/*/cloudflare.config.ts"
+  - "apps/*/deploy.ts"
   - "apps/*/package.json"
   - "apps/*/vite.config.mts"
   - "apps/*/.dev.vars*"
@@ -60,10 +61,11 @@ triggers: [triggers.fetch({ pattern: "api.example.com/*", zone: "example.com" })
 
 ```jsonc
 // apps/data-service; the root has deploy:<env>:data-service for each
-"deploy:staging": "cf deploy --mode staging",
-"deploy:production": "cf deploy --mode production"
+"deploy:staging": "node deploy.ts --mode staging",
+"deploy:production": "node deploy.ts --mode production"
 ```
 
+- `apps/data-service/deploy.ts` runs `cf deploy` with the arguments it was given, and refuses any that is exactly `--`, before anything is built: `cf` ignores what follows one, so `-- --dry-run` would deploy for real. Pass options without it: `pnpm run deploy:staging:data-service --dry-run`. Never turn a script back into a bare `cf deploy`
 - Every deploy script names its environment with `--mode`; `scripts/worker-config.test.ts` checks both. No build step comes first: `cf deploy` builds, and `data-ops` resolves from source
 - `cf deploy` moves all traffic to the new version at once. Nothing probes it or goes back to the previous one (`docs/decisions/deploy-scripts.md`)
 - Order: `db:migrate:<env>`, then the deploy, then `GET /health/ready`. Never check `/health/live` instead: it answers 200 from a Worker whose database is unreachable
