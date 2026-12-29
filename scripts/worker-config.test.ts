@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import viteConfig from "../apps/data-service/vite.config.mts";
 import {
@@ -127,7 +128,7 @@ describe("the deploy scripts", () => {
 
 	it.each(SERVER_ENVIRONMENTS)("deploy:%s names its own environment with --mode", (environment) => {
 		expect(scriptsOf("apps/data-service/package.json")[`deploy:${environment}`]).toBe(
-			`cf deploy --mode ${environment}`,
+			`node deploy.ts --mode ${environment}`,
 		);
 		expect(scriptsOf("package.json")[`deploy:${environment}:data-service`]).toBe(
 			`pnpm run --filter data-service deploy:${environment}`,
@@ -141,34 +142,94 @@ describe("the deploy scripts", () => {
 		expect(new Set(names).size).toBe(ENVIRONMENTS.length);
 	});
 
-	// The first deploy's command, as the README gives it: the flag has to get through both
-	// scripts, and its path is read from the app's folder.
-	it.each(SERVER_ENVIRONMENTS)(
-		"deploy:%s:data-service takes a secrets file, and builds that environment",
-		(environment) => {
-			const deploy = (file: string) =>
-				spawnSync(
-					"pnpm",
-					["run", `deploy:${environment}:data-service`, "--dry-run", "--secrets-file", file],
-					{
-						...CF_OPTIONS,
-						cwd: ROOT,
-						// Credentials nobody has: were `--dry-run` ever lost, nothing could be uploaded.
-						env: {
-							...CF_OPTIONS.env,
-							CLOUDFLARE_ACCOUNT_ID: "invalid",
-							CLOUDFLARE_API_TOKEN: "invalid",
-						},
-					},
-				);
-			const { status, stdout, stderr } = deploy(`.dev.vars.${environment}.example`);
-			expect(status, stdout + stderr).toBe(0);
-			expect(stdout + stderr).toContain(`env.CLOUDFLARE_ENV ("${environment}")`);
-			expect(stdout + stderr).toContain("--dry-run: exiting now.");
-			expect(deploy(".dev.vars.missing").status).toBeGreaterThan(0);
-		},
-		180_000,
-	);
+	/** Runs a command that could deploy, and returns all it printed, without the colours. */
+	function runDeploy(cwd: string, command: string, ...args: string[]) {
+		const { status, stdout, stderr } = spawnSync(command, args, {
+			...CF_OPTIONS,
+			cwd,
+			// Credentials nobody has: were `--dry-run` or a refusal ever lost, nothing could be uploaded.
+			env: {
+				...CF_OPTIONS.env,
+				CLOUDFLARE_ACCOUNT_ID: "invalid",
+				CLOUDFLARE_API_TOKEN: "invalid",
+			},
+		});
+		return { status, output: stripVTControlCharacters(stdout + stderr) };
+	}
+
+	/** Runs a deploy script as someone would type it. */
+	const run = (cwd: string, script: string, ...args: string[]) =>
+		runDeploy(cwd, "pnpm", "run", script, ...args);
+
+	/** The steps `cf deploy` announces. The dry runs below prove it still words them like this. */
+	const CF_STEPS = [/^├ +Build$/m, /^├ +Deploy$/m];
+
+	describe.each(SERVER_ENVIRONMENTS)("for %s", (environment) => {
+		const fromRoot = `deploy:${environment}:data-service`;
+
+		// `cf` ignores whatever follows a `--`, so `-- --dry-run` would deploy for real.
+		it.each([
+			["before --dry-run", ROOT, fromRoot, ["--", "--dry-run"]],
+			["in the app's folder", DATA_SERVICE, `deploy:${environment}`, ["--", "--dry-run"]],
+			[
+				"before --secrets-file",
+				ROOT,
+				fromRoot,
+				["--", "--secrets-file", `.dev.vars.${environment}.example`],
+			],
+			["after a valid option", ROOT, fromRoot, ["--dry-run", "--", "x"]],
+			["with nothing after it", ROOT, fromRoot, ["--"]],
+		])(
+			"refuses a `--` %s, before cf starts",
+			(_where, cwd, script, args) => {
+				const { status, output } = run(cwd, script, ...args);
+				expect(output).toMatch(/nothing was deployed.*without `--`/i);
+				for (const step of CF_STEPS) expect(output).not.toMatch(step);
+				expect(status).toBeGreaterThan(0);
+			},
+			70_000,
+		);
+
+		// With a secrets file it is the first deploy's command, as the README gives it: the
+		// flag has to get through both scripts, and its path is read from the app's folder.
+		it.each([
+			["alone", []],
+			["with a secrets file", ["--secrets-file", `.dev.vars.${environment}.example`]],
+		])(
+			"dry-runs that environment with --dry-run %s",
+			(_with, args) => {
+				const { status, output } = run(ROOT, fromRoot, "--dry-run", ...args);
+				expect(status, output).toBe(0);
+				for (const step of CF_STEPS) expect(output).toMatch(step);
+				expect(output).toContain(`env.CLOUDFLARE_ENV ("${environment}")`);
+				expect(output).toContain("--dry-run: exiting now.");
+			},
+			70_000,
+		);
+
+		it("fails when the secrets file is missing", () => {
+			const { status, output } = run(
+				ROOT,
+				fromRoot,
+				"--dry-run",
+				"--secrets-file",
+				".dev.vars.missing",
+			);
+			expect(output).toContain(".dev.vars.missing");
+			expect(output).not.toContain("--dry-run: exiting now.");
+			expect(status).toBeGreaterThan(0);
+		}, 70_000);
+
+		it("hands cf an argument as it was given, and ends with cf's exit code", () => {
+			// `cf` quotes an option it does not know. A `--` inside an argument is not one of its own.
+			const odd = '--no such -- "$HOME"  option';
+			const cf = runDeploy(DATA_SERVICE, CF, "deploy", "--mode", environment, odd);
+			const { status, output } = run(DATA_SERVICE, `deploy:${environment}`, odd);
+			expect(cf.output).toContain('no such -- \\"$HOME\\"  option');
+			expect(output).toContain(cf.output.trim());
+			expect(status).toBe(cf.status);
+		}, 70_000);
+	});
 });
 
 /**

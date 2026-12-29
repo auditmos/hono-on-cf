@@ -1,6 +1,7 @@
 ---
 paths:
   - "apps/*/cloudflare.config.ts"
+  - "apps/*/deploy.ts"
   - "apps/*/package.json"
   - "apps/*/vite.config.mts"
   - "apps/*/.dev.vars*"
@@ -24,7 +25,7 @@ paths:
 - `apps/data-service/.env` holds only the optional `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for `cf`, which reads the `.env` of the folder it runs in. One in the repository root does nothing
 - The staging and production examples hold no value: a placeholder there would be deployed
 - Three guards name a problem, never a value: `vite.config.mts` warns about an empty secret and an undeclared key in dev and in a build, `src/index.ts` keeps a deployed Worker from starting on an empty secret (Better Auth would sign with its published default), and `scripts/secret-files.test.ts` checks what git and agents may read
-- First deploy: `cf deploy --mode <env> --secrets-file .dev.vars.<env>`. It fails when a declared secret is missing from the file, but uploads an empty one as an empty string. It also uploads undeclared keys, expands `$NAME` inside values (write `\$`) and lets shell variables override the file
+- First deploy: `cf deploy --mode <env> --secrets-file .dev.vars.<env>`. It fails when a declared secret is missing from the file, but uploads an empty one as an empty string. It also uploads undeclared keys, expands `$NAME` inside values (write `\$`) and lets shell variables override the file. `cf deploy --help` (1.4.0) says "Only declared file keys are uploaded"; for `cf deploy` that is wrong, so don't correct this rule to match it
 - After that: `cf workers secrets update <NAME> --worker <worker> --type secret_text`, the value typed at the prompt or on standard input, never as `--text`. It is live at once
 - A new secret goes to every deployed Worker before the code that declares it is deployed, or that deploy fails
 
@@ -60,10 +61,11 @@ triggers: [triggers.fetch({ pattern: "api.example.com/*", zone: "example.com" })
 
 ```jsonc
 // apps/data-service; the root has deploy:<env>:data-service for each
-"deploy:staging": "cf deploy --mode staging",
-"deploy:production": "cf deploy --mode production"
+"deploy:staging": "node deploy.ts --mode staging",
+"deploy:production": "node deploy.ts --mode production"
 ```
 
+- `apps/data-service/deploy.ts` runs `cf deploy` with the arguments it was given, and refuses any that is exactly `--`, before anything is built: `cf` ignores what follows one, so `-- --dry-run` would deploy for real. Pass options without it: `pnpm run deploy:staging:data-service --dry-run`. Never turn a script back into a bare `cf deploy`
 - Every deploy script names its environment with `--mode`; `scripts/worker-config.test.ts` checks both. No build step comes first: `cf deploy` builds, and `data-ops` resolves from source
 - `cf deploy` moves all traffic to the new version at once. Nothing probes it or goes back to the previous one (`docs/decisions/deploy-scripts.md`)
 - Order: `db:migrate:<env>`, then the deploy, then `GET /health/ready`. Never check `/health/live` instead: it answers 200 from a Worker whose database is unreachable

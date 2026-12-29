@@ -76,9 +76,11 @@ The port is `server.port` in `vite.config.mts`; a taken one fails the start. Nev
 ## Deploy
 
 ```bash
-pnpm run deploy:staging     # cf deploy --mode staging
-pnpm run deploy:production  # cf deploy --mode production
+pnpm run deploy:staging     # node deploy.ts --mode staging
+pnpm run deploy:production  # node deploy.ts --mode production
 ```
+
+`deploy.ts` runs `cf deploy` with the options given, and refuses a `--`: `cf` ignores what follows one, so `-- --dry-run` would deploy for real. Write `pnpm run deploy:staging --dry-run`.
 
 Only in a project made from this template: see the root `AGENTS.md`, which also has the order of a deploy. Both build first and replace the running Worker at once.
 

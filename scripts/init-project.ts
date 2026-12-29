@@ -53,7 +53,7 @@ const NEXT_STEPS = [
 	"  Generate with: openssl rand -base64 32",
 	"Set BETTER_AUTH_URL to the deployed data-service URL per env.",
 	"(optional) Set CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN in apps/data-service/.env",
-	"  Only needed instead of: pnpm exec cf auth login",
+	"  Only needed instead of: pnpm --filter data-service exec cf auth login",
 	"(optional) Delete the example `client` domain when ready — see README Step 7.",
 	"Run migrations: pnpm run setup && pnpm run db:generate:dev && pnpm run db:migrate:dev",
 	"Start dev: pnpm run dev:data-service",

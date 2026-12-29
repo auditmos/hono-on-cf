@@ -34,6 +34,26 @@ const isUnbound = (
 	await Promise.all([loadWorker(CONFIG, "staging"), loadWorker(CONFIG, "production")])
 ).every(({ domains, env }) => !domains && needsCustomDomain(String(env?.ALLOWED_ORIGINS?.value)));
 
+/** `cf` is a dependency of data-service alone, so a plain `pnpm exec cf` fails in the root. */
+const SIGN_IN = "pnpm --filter data-service exec cf auth login";
+
+/** What `cf --version` prints when `cf` is reached the way the sign-in command reaches it. */
+function cfVersionThrough(signIn: string, cwd: string): string {
+	const [command = "", ...args] = signIn.replace(/cf auth login$/, "cf --version").split(" ");
+	return execFileSync(command, args, {
+		cwd,
+		encoding: "utf8",
+		timeout: 60_000,
+		killSignal: "SIGKILL",
+		env: { ...process.env, CF_SEND_TELEMETRY: "false" },
+	}).trim();
+}
+
+function installedCfVersion(): string {
+	return JSON.parse(readFileSync(join(DATA_SERVICE, "node_modules/cf/package.json"), "utf8"))
+		.version;
+}
+
 const projects: string[] = [];
 
 afterEach(() => {
@@ -227,6 +247,33 @@ describe.runIf(isUnbound)("a run whose answers are piped, not typed", () => {
 		const readme = readFileSync(join(ROOT, "README.md"), "utf8");
 		expect(readme).toMatch(new RegExp(`^${step}\\. .*delete the example \`client\` domain`, "m"));
 	}, 70_000);
+
+	it("prints a sign-in command that reaches cf from the repository root", () => {
+		const { stdout } = run("my-app\n");
+		const printed = /Only needed instead of: (.+)$/m.exec(stdout)?.[1];
+		// Also keeps the line below from running anything but `cf --version`: the login opens a browser.
+		expect(printed).toBe(SIGN_IN);
+		expect(cfVersionThrough(printed ?? "", ROOT)).toBe(installedCfVersion());
+	}, 130_000);
+});
+
+describe("the sign-in command", () => {
+	it.each([
+		["the repository root", ROOT],
+		["apps/data-service", DATA_SERVICE],
+	])(
+		"reaches cf from %s",
+		(_, cwd) => {
+			expect(cfVersionThrough(SIGN_IN, cwd)).toBe(installedCfVersion());
+		},
+		70_000,
+	);
+
+	it.each([".env.example", "README.md"])("is the one apps/data-service/%s gives", (file) => {
+		const content = readFileSync(join(DATA_SERVICE, file), "utf8");
+		const given = [...content.matchAll(/`([^`\n]*cf auth login)`/g)].map(([, command]) => command);
+		expect(given).toEqual([SIGN_IN]);
+	});
 });
 
 describe("the configuration the script produces is deployable", () => {
