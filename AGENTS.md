@@ -40,10 +40,9 @@ After completing changes, run manually:
 1. `pnpm run types` — type-check all packages
 2. `pnpm run test` — run all tests
 3. `pnpm run check:docs` — fail if any doc names a directory, file, endpoint, script, scoped package or link that does not exist
-4. `pnpm run check:runtime-types` — fail if a Worker's generated `worker-configuration.d.ts` no longer matches the compatibility date, flags and workerd version it would be generated from today
-5. `pnpm run knip` — fail on unused files, exports and dependencies; also runs before every push
+4. `pnpm run knip` — fail on unused files, exports and dependencies; also runs before every push
 
-All five run on every pull request, along with `pnpm run lint:ci`, so documentation drift and stale generated types block a merge the same way a failing test does.
+All four run on every pull request, along with `pnpm run lint:ci`, so documentation drift blocks a merge the same way a failing test does. `pnpm run types` regenerates the Worker's types (gitignored, in `apps/data-service/.cloudflare/types`) before it checks them.
 
 - Max 500 lines per source file — split if exceeding
 - Biome config: `biome.json` (root), plugins: `.biome-plugins/*.grit`
@@ -84,6 +83,6 @@ Package-specific rules live under `.claude/rules/data-ops/` and `.claude/rules/d
 
 ## Don't
 
-- Edit `apps/data-service/worker-configuration.d.ts` by hand — regenerate with `pnpm --filter data-service cf-typegen`
+- Edit `apps/data-service/.cloudflare/` (generated types and build output) by hand — change `cloudflare.config.ts`, then `pnpm --filter data-service cf-typegen`
 - Edit `packages/data-ops/src/drizzle/auth-schema.ts` by hand — regenerate with `pnpm --filter data-ops better-auth:generate`
 - Reference or scaffold webhooks, queues, Durable Objects, or Workflows — none are wired in this template; document them only once actually built

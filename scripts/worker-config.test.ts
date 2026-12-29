@@ -242,11 +242,11 @@ describe("configuration splits by sensitivity, not by convenience", () => {
 		});
 	});
 
-	it("types the environment from the config itself", () => {
-		// `Env` is inferred from the config module, so a binding added there is typed
-		// without regenerating anything; only the runtime types below it go stale.
-		expect(read("apps/data-service/worker-configuration.d.ts")).toContain(
-			'typeof import("./cloudflare.config")',
-		);
+	it("generates the Worker's types before it checks them", () => {
+		// The types are gitignored, so a fresh clone and CI have none until this
+		// runs, and a compatibilityDate bump needs no second, generated file.
+		const { scripts } = JSON.parse(read("apps/data-service/package.json"));
+		expect(scripts["cf-typegen"]).toBe("cf workers types --mode dev");
+		expect(scripts.types).toBe("pnpm run cf-typegen && tsc --noEmit");
 	});
 });

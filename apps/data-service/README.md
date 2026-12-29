@@ -51,7 +51,7 @@ To add an environment variable:
 - **Plain value**: add `bindings.text<string>("…")` to every environment in `cloudflare.config.ts`
 - **Secret**: add `bindings.secret()` to `secrets` in `cloudflare.config.ts`, the name to the three `.dev.vars*.example` files and `SECRET_ENV_KEYS` (`packages/data-ops/src/errors.ts`), and the value to each `.dev.vars*` file and [every deployed Worker](../../README.md#changing-a-secret)
 
-`worker-configuration.d.ts` holds the Workers runtime types and is generated: never edit it by hand. Regenerate it after changing the compatibility date or flags:
+`.cloudflare/types` holds the Workers runtime types. It is generated and gitignored: never edit it by hand. `pnpm run types` regenerates it before type-checking; to regenerate it alone, for the editor, after changing the compatibility date or flags:
 
 ```bash
 pnpm run cf-typegen

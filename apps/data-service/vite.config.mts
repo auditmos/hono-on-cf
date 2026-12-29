@@ -70,8 +70,7 @@ export default defineConfig({
 	plugins: [
 		requireMode,
 		localSecrets,
-		// `pnpm run cf-typegen` writes the committed `worker-configuration.d.ts`. A
-		// second copy generated on every dev start would declare the same globals twice.
+		// `pnpm run cf-typegen` writes the types, and `pnpm run types` runs it first.
 		cloudflare({ types: { generate: false } }),
 	],
 });

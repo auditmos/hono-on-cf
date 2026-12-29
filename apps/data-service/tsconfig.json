@@ -35,11 +35,11 @@
 
 		/* Skip type checking all .d.ts files. */
 		"skipLibCheck": true,
-		"types": ["./worker-configuration.d.ts", "vitest/globals", "@cloudflare/vitest-plugin/types"],
+		"types": ["vitest/globals", "@cloudflare/vitest-plugin/types"],
 		"paths": {
 			"@/*": ["./src/*"]
 		}
 	},
 	"exclude": ["test"],
-	"include": ["worker-configuration.d.ts", "cloudflare.config.ts", "src/**/*.ts"]
+	"include": [".cloudflare/types", "cloudflare.config.ts", "src/**/*.ts"]
 }

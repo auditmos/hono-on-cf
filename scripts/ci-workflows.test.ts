@@ -44,14 +44,6 @@ function collectSteps(workflow: {
 	return Object.values(workflow.jobs ?? {}).flatMap((job) => job.steps ?? []);
 }
 
-function stepUsing(workflow: unknown, action: string): WorkflowStep {
-	const step = collectSteps(workflow as { jobs?: Record<string, { steps?: WorkflowStep[] }> }).find(
-		(candidate) => candidate.uses?.startsWith(action),
-	);
-	if (!step) throw new Error(`no step uses "${action}"`);
-	return step;
-}
-
 describe("reusable checks workflow", () => {
 	const checks = readWorkflow("checks.yml");
 
@@ -71,32 +63,6 @@ describe("reusable checks workflow", () => {
 		const raw = readFileSync(join(WORKFLOWS_DIR, "checks.yml"), "utf8");
 		expect(raw).not.toContain("secrets.");
 	});
-
-	it("blocks a merge when the generated runtime types have gone stale", () => {
-		expect(collectRunCommands(checks)).toContain("pnpm run check:runtime-types");
-	});
-});
-
-describe("compatibility-date bump workflow", () => {
-	const compat = readWorkflow("compat-date.yml");
-	const raw = readFileSync(join(WORKFLOWS_DIR, "compat-date.yml"), "utf8");
-
-	it("regenerates the runtime types it invalidates by bumping the date", () => {
-		expect(collectRunCommands(compat).join("\n")).toContain("cf-typegen");
-	});
-
-	it("subjects its own pull request to the freshness check", () => {
-		// A bump that leaves the types behind must fail somewhere before merge.
-		// With BOT_PR_TOKEN set that happens on the pull request; without it, on
-		// this inline step. Either way the gate exists — see the token describe
-		// block for which of the two runs.
-		expect(collectRunCommands(compat)).toContain("pnpm run check:runtime-types");
-	});
-
-	it("no longer apologises for being unable to regenerate types", () => {
-		expect(raw).not.toMatch(/does not regenerate/i);
-		expect(raw).not.toMatch(/manual follow-up/i);
-	});
 });
 
 // The weekly job checks nothing itself. A check that failed there ended the job
@@ -111,9 +77,6 @@ describe("dependency bump workflow", () => {
 	const open = steps.findIndex((step) => step.uses?.startsWith("peter-evans/create-pull-request"));
 	const indexOfRun = (fragment: string): number =>
 		steps.findIndex((step) => step.run?.includes(fragment));
-	const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
-		scripts: Record<string, string>;
-	};
 
 	it("bumps, resolves the lockfile, then syncs what follows the bumped packages", () => {
 		expect(runs.slice(0, 4)).toEqual([
@@ -125,14 +88,6 @@ describe("dependency bump workflow", () => {
 		expect(open).toBeGreaterThan(indexOfRun("deps:sync"));
 	});
 
-	it("regenerates the runtime types a cf bump invalidates, as its sync", () => {
-		// A cf bump ships a newer workerd, which stales the committed types;
-		// without regenerating, the freshness check fails on every such pull
-		// request. The config declares every secret by name, so the generated
-		// types need no `.dev.vars`, which CI does not have.
-		expect(pkg.scripts["deps:sync"]).toBe("pnpm --filter data-service cf-typegen");
-	});
-
 	it("runs no check that could stop the pull request from opening", () => {
 		const before = steps.slice(0, open).map((step) => step.run ?? "");
 		for (const gate of [
@@ -141,7 +96,6 @@ describe("dependency bump workflow", () => {
 			"pnpm run test",
 			"pnpm run knip",
 			"pnpm run check:docs",
-			"pnpm run check:runtime-types",
 		]) {
 			expect(before).not.toContain(gate);
 		}
@@ -174,59 +128,6 @@ describe("dependency bump workflow", () => {
 		expect(minute).not.toBe("0");
 		expect(weekday).toBe("1");
 	});
-});
-
-// compat-date.yml still opens its pull request the older way: with a token that
-// starts CI when one is configured, and its gates inline when none is.
-describe("bot pull requests trigger checks", () => {
-	const BOT_WORKFLOWS = ["compat-date.yml"] as const;
-
-	for (const file of BOT_WORKFLOWS) {
-		it(`${file} opens its pull request with a token that starts CI`, () => {
-			const open = stepUsing(readWorkflow(file), "peter-evans/create-pull-request");
-			expect(open.with?.token).toContain("secrets.BOT_PR_TOKEN");
-		});
-
-		it(`${file} still opens a pull request on a clone with no token`, () => {
-			// Degradation, never breakage: absent the secret the expression falls
-			// back to the default token, so the bot keeps working — its pull
-			// request simply arrives without checks.
-			const open = stepUsing(readWorkflow(file), "peter-evans/create-pull-request");
-			expect(open.with?.token).toContain("secrets.BOT_PR_TOKEN || secrets.GITHUB_TOKEN");
-		});
-
-		it(`${file} runs its inline gates only when the pull request will not be checked`, () => {
-			// The inline copies of lint/types/test exist solely because bot pull
-			// requests used to get no CI. Where the token starts CI they are
-			// redundant, and worse: failing them here aborts before the pull
-			// request exists, hiding a broken bump instead of showing it on a diff.
-			const gates = collectSteps(readWorkflow(file)).filter((step) =>
-				[
-					"pnpm run lint:ci",
-					"pnpm run types",
-					"pnpm run test",
-					"pnpm run knip",
-					"pnpm run check:runtime-types",
-				].includes(step.run ?? ""),
-			);
-			expect(gates.length).toBeGreaterThan(0);
-			for (const gate of gates) {
-				expect(gate.if ?? "").toContain("steps.bot_pr_token.outputs.configured != 'true'");
-			}
-		});
-
-		it(`${file} no longer tells reviewers its pull request gets no CI`, () => {
-			const raw = readFileSync(join(WORKFLOWS_DIR, file), "utf8");
-			expect(raw).not.toMatch(/does not trigger CI/i);
-			expect(raw).not.toMatch(/re-run all jobs/i);
-			expect(raw).not.toMatch(/push an empty commit/i);
-		});
-
-		it(`${file} names the secret a maintainer must add`, () => {
-			const raw = readFileSync(join(WORKFLOWS_DIR, file), "utf8");
-			expect(raw).toMatch(/::notice::BOT_PR_TOKEN is not configured/);
-		});
-	}
 });
 
 describe("pull-request workflow", () => {

@@ -6,8 +6,8 @@
 	"type": "module",
 	"scripts": {
 		"dev": "cf dev --mode dev",
-		"cf-typegen": "cf workers types --mode dev --output worker-configuration.d.ts",
-		"types": "tsc --noEmit",
+		"cf-typegen": "cf workers types --mode dev",
+		"types": "pnpm run cf-typegen && tsc --noEmit",
 		"test": "vitest run",
 		"test:watch": "vitest"
 	},
