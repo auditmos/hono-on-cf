@@ -134,6 +134,13 @@ describe("the deploy scripts", () => {
 		);
 	});
 
+	it("deploy to a Worker of their own per environment", async () => {
+		// Two environments under one name would overwrite each other's deploys.
+		const names = await Promise.all(ENVIRONMENTS.map(async (name) => (await worker(name)).name));
+		expect(names).not.toContain(undefined);
+		expect(new Set(names).size).toBe(ENVIRONMENTS.length);
+	});
+
 	// The first deploy's command, as the README gives it: the flag has to get through both
 	// scripts, and its path is read from the app's folder.
 	it.each(SERVER_ENVIRONMENTS)(

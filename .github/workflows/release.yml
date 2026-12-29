@@ -1,7 +1,6 @@
 name: Release
 
-# The file tstack-on-cf, saas-on-cf and astro-on-cf share, plus `actions: write`
-# and the steps after `Release`, which start this repository's deploys. Change
+# The same file in tstack-on-cf, saas-on-cf, astro-on-cf and hono-on-cf. Change
 # one, change the others.
 
 on:
@@ -9,7 +8,6 @@ on:
     branches: [main]
 
 permissions:
-  actions: write # start the deploys
   contents: write
   issues: write
   pull-requests: write
@@ -69,34 +67,3 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx semantic-release
-
-      # semantic-release commits the changelog and tags that commit, so a version
-      # tag on HEAD means this run cut a release. Without one HEAD is still the
-      # commit that was pushed, which carries no tag.
-      - name: Find the release this run cut
-        id: released
-        run: |
-          set -euo pipefail
-          tag=$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "${tag:-No release was cut.}"
-
-      # The deploys start here, so they run only after the checks and the release
-      # succeeded. A push or a tag made with GITHUB_TOKEN starts no workflow;
-      # workflow_dispatch is the documented exception. The template itself is never
-      # deployed, so in its own repository both steps are skipped.
-      - name: Start the staging deploy
-        if: github.repository != 'auditmos/hono-on-cf'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: gh workflow run deploy.yml --ref main -f environment=staging
-
-      # From the tag, so production gets exactly the commit that was released.
-      - name: Start the production deploy
-        if: github.repository != 'auditmos/hono-on-cf' && steps.released.outputs.tag != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ steps.released.outputs.tag }}
-        run: gh workflow run deploy.yml --ref "$RELEASE_TAG" -f environment=production

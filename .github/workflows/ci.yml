@@ -102,10 +102,6 @@ jobs:
       - name: Initialize the project
         run: printf 'my-app\nexample.com\n' | pnpm run init-project
 
-      # Exits non-zero while no domain is bound.
-      - name: Resolve its deploy target
-        run: pnpm exec tsx scripts/deploy-target.ts --environment staging
-
       - name: Lint
         run: pnpm run lint:ci
 

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -22,6 +23,22 @@ describe("no dead scheduled-handler surface", () => {
 	it.each(ENVIRONMENTS)("%s declares no trigger", async (environment) => {
 		const { triggers } = await loadWorker(join(ROOT, WORKER_CONFIG), environment);
 		expect(triggers ?? []).toEqual([]);
+	});
+});
+
+describe("no trace of the superseded deploy pipeline", () => {
+	it("nothing outside the history and the decisions names a part of it", () => {
+		// The brackets keep this pattern from matching itself.
+		const pattern = "deploy[.]yml|deploy[-]target|canar[y]|readiness gat[e]";
+		const history = [":!CHANGELOG.md", ":!plans", ":!docs/decisions"];
+		const { status, stdout } = spawnSync(
+			"git",
+			["grep", "--untracked", "-nE", pattern, "--", ".", ...history],
+			{ cwd: ROOT, encoding: "utf8" },
+		);
+		expect(stdout).toBe("");
+		// 1 is "no match"; anything else is a grep that did not run.
+		expect(status).toBe(1);
 	});
 });
 
@@ -69,20 +86,18 @@ describe("pinned Node version", () => {
 		},
 	);
 
-	it.each([
-		"ci.yml",
-		"release.yml",
-		"deploy.yml",
-		"deps-update.yml",
-		"compat-date.yml",
-		"deps-report.yml",
-	])("every setup-node step of %s reads the pinned version", (workflow) => {
-		const content = read(`.github/workflows/${workflow}`);
-		const setups = content.match(/uses: actions\/setup-node@/g) ?? [];
-		expect(setups.length).toBeGreaterThan(0);
-		expect(content.match(/node-version-file: \.node-version\n/g) ?? []).toHaveLength(setups.length);
-		expect(content).not.toMatch(/^\s*node-version:/m);
-	});
+	it.each(["ci.yml", "release.yml", "deps-update.yml", "compat-date.yml", "deps-report.yml"])(
+		"every setup-node step of %s reads the pinned version",
+		(workflow) => {
+			const content = read(`.github/workflows/${workflow}`);
+			const setups = content.match(/uses: actions\/setup-node@/g) ?? [];
+			expect(setups.length).toBeGreaterThan(0);
+			expect(content.match(/node-version-file: \.node-version\n/g) ?? []).toHaveLength(
+				setups.length,
+			);
+			expect(content).not.toMatch(/^\s*node-version:/m);
+		},
+	);
 
 	// taze 21 bumps `.node-version` along with the dependencies unless it gets
 	// `--no-node-version`. taze 19 never reads the file, and rejects the flag.
