@@ -12,7 +12,7 @@ const projectName = "hono-on-cf";
 /** What every environment has in common. Each one spreads it in; nothing is inherited implicitly. */
 const shared = {
 	entrypoint: "./src/index.ts",
-	compatibilityDate: "2026-10-07",
+	compatibilityDate: "2026-12-16",
 	compatibilityFlags: ["nodejs_compat"],
 	observability: {
 		// Workers Logs: 100% sampling initially so we see every event while traffic is low.
