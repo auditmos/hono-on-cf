@@ -25,11 +25,6 @@
   },
   "permissions": {
     "allow": [
-      "Bash(tail:*)",
-      "Bash(cat:*)",
-      "Bash(grep:*)",
-      "Bash(find:*)",
-      "Bash(ls:*)",
       "WebFetch(domain:hono.dev)",
       "WebFetch(domain:developers.cloudflare.com)",
       "WebFetch(domain:better-auth.com)",
@@ -50,7 +45,6 @@
       "Bash(pnpm run check:docs)",
       "Bash(pnpm knip)",
       "Bash(pnpm run knip)",
-      "Bash(pnpm view:*)",
       "Bash(pnpm install)",
       "Bash(pnpm --filter data-service cf-typegen)",
       "Bash(gh repo view *)",
