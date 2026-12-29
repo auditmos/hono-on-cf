@@ -106,7 +106,7 @@ The error log redacts the values of `SECRET_ENV_KEYS` (`packages/data-ops/src/er
 
 `Env` is inferred from `cloudflare.config.ts`, so a new binding is typed as soon as it is declared. Declare text as `bindings.text<string>(…)`: without the type argument it is typed as the literal value of one environment, while the same code runs in every one.
 
-`compatibilityDate` and `compatibilityFlags` decide which runtime types get generated. `pnpm run cf-typegen` writes them to `.cloudflare/types`, which is gitignored, and `pnpm run types` runs it first, so the Worker never compiles against a runtime it no longer targets. The weekly `compat-date` workflow bumps the date (`scripts/compat-date.ts`); a test keeps it within what the installed workerd supports.
+`compatibilityDate` and `compatibilityFlags` decide which runtime types get generated. `pnpm run cf-typegen` writes them to `.cloudflare/types`, which is gitignored; `pnpm install` runs it, and `pnpm run types` runs it first, so the Worker never compiles against a runtime it no longer targets. The weekly `compat-date` workflow bumps the date (`scripts/compat-date.ts`); a test keeps it within what the installed workerd supports.
 
 ## Placement
 

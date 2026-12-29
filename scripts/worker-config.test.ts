@@ -249,4 +249,11 @@ describe("configuration splits by sensitivity, not by convenience", () => {
 		expect(scripts["cf-typegen"]).toBe("cf workers types --mode dev");
 		expect(scripts.types).toBe("pnpm run cf-typegen && tsc --noEmit");
 	});
+
+	it("generates them on install too, so a fresh clone's tests find them", () => {
+		// `pnpm run test` runs tsc on the Worker (data-ops-source-resolution.test.ts),
+		// and tsc knows no `cloudflare:workers` and no `Env` without them.
+		const { scripts } = JSON.parse(read("package.json"));
+		expect(scripts.prepare).toBe("simple-git-hooks && pnpm run --filter data-service cf-typegen");
+	});
 });

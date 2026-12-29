@@ -103,9 +103,14 @@ describe("CI workflow", () => {
 	it("checks the template as a new project too, in this repository alone", () => {
 		expect(ci.jobs["new-project"].name).toBe("New project");
 		expect(ci.jobs["new-project"].if).toBe("github.repository == 'auditmos/hono-on-cf'");
-		expect(collectRunCommands({ jobs: { project: ci.jobs["new-project"] } })).toContain(
+		expect(collectRunCommands({ jobs: { project: ci.jobs["new-project"] } })).toEqual([
+			"pnpm install --frozen-lockfile",
+			"printf 'my-app\\nexample.com\\n' | pnpm run init-project",
 			"pnpm exec tsx scripts/deploy-target.ts --environment staging",
-		);
+			"pnpm run lint:ci",
+			"pnpm run types",
+			"pnpm run test",
+		]);
 	});
 
 	it("only reads the repository, and needs no secret, so a credential-less clone stays green", () => {

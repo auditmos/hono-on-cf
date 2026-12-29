@@ -3,7 +3,7 @@
 	"version": "0.0.0",
 	"description": "",
 	"scripts": {
-		"prepare": "simple-git-hooks",
+		"prepare": "simple-git-hooks && pnpm run --filter data-service cf-typegen",
 		"setup": "pnpm i",
 		"dev": "pnpm run dev:data-service",
 		"dev:data-service": "pnpm run --filter data-service dev",

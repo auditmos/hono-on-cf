@@ -109,5 +109,8 @@ jobs:
       - name: Lint
         run: pnpm run lint:ci
 
+      - name: Type check
+        run: pnpm run types
+
       - name: Test
         run: pnpm run test
