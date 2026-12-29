@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ENVIRONMENTS, loadWorker, WORKER_CONFIG } from "./worker-config";
@@ -27,6 +27,14 @@ describe("no dead scheduled-handler surface", () => {
 });
 
 describe("no trace of the superseded deploy pipeline", () => {
+	// Patterns, because the test below allows no file to spell these names out.
+	it.each([
+		["workflow", ".github/workflows", /^deploy\.ya?ml$/],
+		["script", "scripts", /^deploy[-]target\./],
+	])("its %s no longer exists", (_part, directory, name) => {
+		expect(readdirSync(join(ROOT, directory)).filter((file) => name.test(file))).toEqual([]);
+	});
+
 	it("nothing outside the history and the decisions names a part of it", () => {
 		// The brackets keep this pattern from matching itself.
 		const pattern = "deploy[.]yml|deploy[-]target|canar[y]|readiness gat[e]";

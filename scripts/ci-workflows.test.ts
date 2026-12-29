@@ -239,8 +239,85 @@ describe("release workflow", () => {
 
 // Deploys are scripts a person runs (docs/decisions/deploy-scripts.md).
 describe("no workflow deploys", () => {
+	type Job = { uses?: string; steps?: WorkflowStep[] };
+
+	// Names the tools, not the ways to spell a deploy with them: no workflow has another
+	// use for `cf`, Wrangler or Cloudflare's API. A name that only contains `cf`
+	// (`hono-on-cf`, the `cf-typegen` script) is none of them.
+	const DEPLOYS = /\bdeploy|wrangler|cloudflare|(?<![\w-])cf(?![\w-])/i;
+
+	/** Everything the workflow executes that deploys, or could: commands, actions, called workflows. */
+	function deploysIn(workflow: { jobs?: Record<string, Job> }): string[] {
+		return Object.values(workflow.jobs ?? {})
+			.flatMap((job) => [job.uses, ...(job.steps ?? []).flatMap((step) => [step.run, step.uses])])
+			.filter((executed) => executed !== undefined)
+			.filter((executed) => DEPLOYS.test(executed));
+	}
+
 	it.each(readdirSync(WORKFLOWS_DIR))("%s runs no deploy", (file) => {
-		const commands = collectRunCommands(readWorkflow(file)).join("\n");
-		expect(commands).not.toMatch(/\bcf deploy\b|\bdeploy:|\bcf workers (?:versions|deployments)\b/);
+		expect(deploysIn(readWorkflow(file))).toEqual([]);
 	});
+
+	const HOSTS: Array<[string, () => { jobs: Record<string, Job> }]> = [
+		["a new workflow", () => ({ jobs: {} })],
+		["release.yml", () => readWorkflow("release.yml")],
+		["ci.yml", () => readWorkflow("ci.yml")],
+	];
+
+	describe.each(HOSTS)("in %s", (_host, workflow) => {
+		it.each([
+			"pnpm run deploy:staging:data-service",
+			"pnpm --filter data-service run deploy:production",
+			"pnpm --filter data-service exec cf deploy --mode staging",
+			"pnpm exec cf --mode staging deploy",
+			"cd apps/data-service\nnode_modules/.bin/cf --mode=staging \\\n  deploy",
+			"npx cf@latest deploy --mode staging",
+			"pnpm exec cf workers versions create --prebuilt",
+			"pnpm exec cf workers deployments create",
+			"npx wrangler deploy",
+			"npx wrangler versions upload",
+			"curl -X PUT https://api.cloudflare.com/client/v4/accounts/a/workers/scripts/b",
+			"gh workflow run deploy-api.yml --ref main",
+		])("a step that runs %j is reported", (run) => {
+			const { jobs } = workflow();
+			expect(deploysIn({ jobs: { ...jobs, added: { steps: [{ run }] } } })).toEqual([run]);
+			for (const job of Object.values(jobs)) {
+				if (!job.steps) continue;
+				job.steps.push({ run });
+				expect(deploysIn({ jobs })).toEqual([run]);
+				job.steps.pop();
+			}
+		});
+
+		it.each(["cloudflare/wrangler-action@v3", "cloudflare/pages-action@v1", "acme/deploy@v1"])(
+			"a step or a job that uses %s is reported",
+			(uses) => {
+				const { jobs } = workflow();
+				expect(deploysIn({ jobs: { ...jobs, added: { steps: [{ uses }] } } })).toEqual([uses]);
+				expect(deploysIn({ jobs: { ...jobs, added: { uses } } })).toEqual([uses]);
+			},
+		);
+
+		it.each(["echo hello", "pnpm run types", "pnpm run --filter data-service cf-typegen"])(
+			"a step that runs %j is not",
+			(run) => {
+				const { jobs } = workflow();
+				expect(deploysIn({ jobs: { ...jobs, added: { steps: [{ run }] } } })).toEqual([]);
+			},
+		);
+	});
+
+	// A workflow names a script, not what is in it, so a deploy has to show in the name.
+	it.each(["package.json", "apps/data-service/package.json", "packages/data-ops/package.json"])(
+		"only a deploy:* script of %s deploys",
+		(manifest) => {
+			const scripts: Record<string, string> = JSON.parse(
+				readFileSync(join(ROOT, manifest), "utf8"),
+			).scripts;
+			const hidden = Object.entries(scripts).filter(
+				([name, command]) => !name.startsWith("deploy:") && /\bdeploy|wrangler/.test(command),
+			);
+			expect(hidden).toEqual([]);
+		},
+	);
 });
