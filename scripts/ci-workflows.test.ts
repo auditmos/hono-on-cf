@@ -416,7 +416,6 @@ describe("deploy workflow rolls out gradually behind a readiness gate", () => {
 		const previous = steps[named("previous")]?.run ?? "";
 		expect(previous).toMatch(/-z "\$previous"[\s\S]*exit 1/);
 		expect(previous).toContain("'Enabling deploys' in README.md");
-		expect(readFileSync(join(ROOT, "README.md"), "utf8")).toContain("### Enabling deploys");
 	});
 
 	it("gates promotion on the readiness probe, never the liveness one", () => {

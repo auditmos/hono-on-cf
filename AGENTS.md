@@ -63,19 +63,20 @@ All four run on every pull request, along with `pnpm run lint:ci` and a peer-dep
 
 A pull request runs `.github/workflows/ci.yml`: the peer-dependency check, lint, types, tests, the documentation check and knip, plus, in the template's own repository, lint and tests on a freshly initialised project. The two bots that open pull requests start the same workflow on their branch.
 
-Commits follow Conventional Commits. A push to `main` runs `.github/workflows/release.yml`: the same checks, then semantic-release (`.releaserc.json`), which cuts a release for a `feat:`, `fix:`, `perf:`, `revert:` or `refactor:` commit and none for `docs:`, `chore:`, `build:` or `test:`, then the deploys below. Never push a version tag by hand: semantic-release creates it. The git hooks run `lint:ci` before a commit and `types` and `knip` before a push.
+Commits follow Conventional Commits. A push to `main` runs `.github/workflows/release.yml`: the same checks, then semantic-release (`.releaserc.json`), which cuts a release for a `feat:`, `fix:`, `perf:`, `revert:` or `refactor:` commit and none for `docs:`, `chore:`, `build:` or `test:`. It deploys nothing. Never push a version tag by hand: semantic-release creates it. The git hooks run `lint:ci` before a commit and `types` and `knip` before a push.
 
 ## Deployment
 
-Deploys run in CI (`.github/workflows/deploy.yml`), never from a local command — there is no `deploy` script in any package, deliberately.
+A project made from this template is deployed by hand, with two scripts. No workflow deploys anything:
 
-- Only a dispatch starts `deploy.yml`, and it names the environment; no push or tag does. `release.yml` sends one once the checks and the release succeeded: staging from `main` on every run, production from the new tag when that run cut a release. In the template's own repository it sends none. A manual run picks either.
-- One deploy runs per environment at a time. Production waits for the reviewer its GitHub environment requires.
-- The Worker's name and its readiness URL come from `scripts/deploy-target.ts`, which reads them from `cloudflare.config.ts`, not from workflow YAML, so they are unit-tested.
-- Every deploy uploads a version, canaries 10% of traffic, gates on `GET /health/ready` pinned to that version, then promotes to 100%. A failed gate halts and rolls back.
-- Absent `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` the job skips with a notice and stays green.
-- An environment binding no custom domain cannot be probed, so the pipeline refuses it rather than deploying blind.
-- An environment that was never deployed has no version to share traffic with or roll back to: deploy it once by hand, with its secrets (see Enabling deploys in `README.md`).
+```bash
+pnpm run deploy:staging:data-service
+pnpm run deploy:production:data-service
+```
+
+- Each runs `cf deploy --mode <env>` in `apps/data-service`, which builds the Worker and moves all traffic to it at once. Why: `docs/decisions/deploy-scripts.md`.
+- Migrate the environment first (`db:migrate:<env>`): a deploy never does. Afterwards check `GET /health/ready`.
+- An environment's first deploy brings its secrets: `--secrets-file .dev.vars.<env>` (see First deploy in `README.md`). Later ones keep what is set.
 - Workers are configured in `cloudflare.config.ts` and run with the `cf` CLI. There is no Wrangler config, and a test fails if one appears.
 
 ## Rules
@@ -85,7 +86,7 @@ Cross-cutting rules in `.claude/rules/` (always loaded unless a path scope is no
 - [Error Handling](.claude/rules/error-handling.md) — the error contract across both packages: classes, the one renderer, what is logged and redacted
 - [Deep Modules](.claude/rules/deep-modules.md) — module boundaries, where new files belong
 - [Atomic Imports](.claude/rules/atomic-imports.md) — add a symbol in the same edit as its first use, to survive the lint auto-fix
-- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md) — hostname separation, custom domains, SSL/TLS, CI deploys; loads with `cloudflare.config.ts`, workflows and deploy scripts
+- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md) — hostname separation, custom domains, SSL/TLS, deploy scripts; loads with `cloudflare.config.ts`, the Vite config, the package manifests and the secrets files
 
 Package-specific rules live under `.claude/rules/data-ops/` and `.claude/rules/data-service/` — see [llms.txt](./llms.txt) for the full index.
 

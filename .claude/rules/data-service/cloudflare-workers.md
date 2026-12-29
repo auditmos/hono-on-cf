@@ -22,4 +22,4 @@ Env vars, secrets, testing and deployment are in this package's `AGENTS.md`; thi
 ## Tests and Deploys
 
 - Don't hand-roll a stub for a binding the runtime provides — use the real one via `import { env } from "cloudflare:workers"`. A stub returns whatever you chose, which proves nothing about the platform
-- Deploys run in CI only (see the root `AGENTS.md`); this package has no `deploy` script by design
+- Deploy with `deploy:staging` or `deploy:production` (see the root `AGENTS.md`), never with a bare `cf deploy`

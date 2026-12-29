@@ -23,8 +23,8 @@ This guide will help you get started.
 │     → Rules auto-apply based on files being edited          │
 ├─────────────────────────────────────────────────────────────┤
 │  3. DEPLOY                                                  │
-│     merge to main      → CI deploys staging                 │
-│     a release is cut   → CI deploys production              │
+│     pnpm run deploy:staging:data-service                    │
+│     pnpm run deploy:production:data-service                 │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -47,9 +47,9 @@ This guide will help you get started.
 # 3. Implement
 "Implement doc 003"
 
-# 4. Deploy — merge the PR. Once its checks pass on main, CI deploys staging.
-#    A `feat:` or `fix:` commit also cuts a release, which CI deploys to
-#    production once the environment's reviewer approves. Never push a tag.
+# 4. Deploy — only in a project made from this template, by hand, after the merge
+#    (README, Deployment). A `feat:` or `fix:` commit also cuts a release, which
+#    deploys nothing. Never push a tag.
 ```
 
 ## Commits and Releases
