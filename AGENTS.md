@@ -55,6 +55,7 @@ After completing changes, run manually:
 
 All four run on every pull request, along with `pnpm run lint:ci` (which fails on a Biome warning too, a `biome-ignore` that suppresses nothing among them) and a peer-dependency check, so documentation drift blocks a merge the same way a failing test does. The Worker's types are gitignored, in `apps/data-service/.cloudflare/types`: `pnpm install` generates them, and `pnpm run types` regenerates them before it checks them.
 
+- `biome-ignore-all` and `biome-ignore-start` / `biome-ignore-end` are forbidden, and `pnpm run test` fails on a comment that uses one: Biome never reports that such a suppression is unused, so it can outlive its reason and silence a rule for code added later. Use the one-line `biome-ignore`, which `lint:ci` checks
 - Max 500 lines per source file — split if exceeding
 - Biome config: `biome.json` (root), plugins: `.biome-plugins/*.grit`
 - Node is pinned in `.node-version`, an exact release that every workflow reads. Bump it on purpose, in a commit of its own
