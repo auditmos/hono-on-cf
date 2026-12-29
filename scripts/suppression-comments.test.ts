@@ -1,9 +1,17 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import ts from "typescript";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // `lint:ci` fails on a one-line `biome-ignore` that suppresses nothing. Biome never reports an
 // unused suppression of a whole file or of a closed range, so one of those can outlive its reason
@@ -74,13 +82,26 @@ function forbiddenSuppressions(path: string, source: string): string[] {
 	});
 }
 
+/** The variables that tie git to one repository, as git itself lists them. */
+const REPOSITORY_VARIABLES = execFileSync("git", ["rev-parse", "--local-env-vars"], {
+	encoding: "utf8",
+})
+	.trim()
+	.split("\n");
+
+/**
+ * Runs git on the repository in `cwd`. In a commit hook git exports GIT_INDEX_FILE, and GIT_DIR in
+ * a linked worktree: inherited, they would point every call here at the commit being made.
+ */
+function git(cwd: string, ...args: string[]): string {
+	const env = { ...process.env };
+	for (const name of REPOSITORY_VARIABLES) delete env[name];
+	return execFileSync("git", args, { cwd, env, encoding: "utf8" });
+}
+
 /** The check: every file of a type Biome checks that git tracks or would add. */
 function checkRepository(root: string): string[] {
-	const paths = execFileSync(
-		"git",
-		["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-		{ cwd: root, encoding: "utf8" },
-	)
+	const paths = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 		.split("\0")
 		.filter((path) => extname(path) in SCRIPT_KINDS || extname(path) === ".css");
 	return paths.flatMap((path) => {
@@ -89,12 +110,19 @@ function checkRepository(root: string): string[] {
 	});
 }
 
-/** Git lists a file whose deletion is not staged, and another test's probe can vanish meanwhile. */
+/**
+ * What a read answers for an entry that is no file. Git lists a file whose deletion is not staged
+ * (ENOENT, or ENOTDIR when its folder is gone too), and another test's probe can vanish meanwhile.
+ * It lists a submodule, a nested repository and a link to a folder (EISDIR), and a link to itself
+ * (ELOOP).
+ */
+const NOT_A_FILE = new Set(["ENOENT", "ENOTDIR", "EISDIR", "ELOOP"]);
+
 function readIfPresent(path: string): string | undefined {
 	try {
 		return readFileSync(path, "utf8");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		if (NOT_A_FILE.has((error as NodeJS.ErrnoException).code ?? "")) return undefined;
 		throw error;
 	}
 }
@@ -105,7 +133,7 @@ const repositories: string[] = [];
 function repository(files: Record<string, string>): string {
 	const dir = mkdtempSync(join(realpathSync(tmpdir()), "suppression-comments-"));
 	repositories.push(dir);
-	execFileSync("git", ["init", "--quiet"], { cwd: dir });
+	git(dir, "init", "--quiet");
 	for (const [path, content] of Object.entries(files)) {
 		mkdirSync(dirname(join(dir, path)), { recursive: true });
 		writeFileSync(join(dir, path), content);
@@ -117,6 +145,7 @@ afterEach(() => {
 	for (const dir of repositories.splice(0)) rmSync(dir, { recursive: true });
 });
 
+const PROBE = "// biome-ignore-all lint: probe\n";
 const RULE = "lint/suspicious/noExplicitAny: probe";
 const SCRIPTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
 const JSONS = [".json", ".jsonc"];
@@ -224,7 +253,7 @@ describe("a suppression of a whole file or a range", () => {
 			"deleted.ts": source,
 			"notes.md": source,
 		});
-		execFileSync("git", ["add", "."], { cwd: dir });
+		git(dir, "add", ".");
 		rmSync(join(dir, "deleted.ts"));
 		writeFileSync(join(dir, "untracked żółw.ts"), source);
 		expect(checkRepository(dir).sort()).toEqual([
@@ -233,7 +262,126 @@ describe("a suppression of a whole file or a range", () => {
 		]);
 	});
 
+	it.each<[string, string, (dir: string) => void]>([
+		[
+			"an untracked nested repository",
+			"lib.js",
+			(dir) => {
+				mkdirSync(join(dir, "lib.js"));
+				git(join(dir, "lib.js"), "init", "--quiet");
+				writeFileSync(join(dir, "lib.js", "inner.ts"), PROBE);
+			},
+		],
+		[
+			"a submodule",
+			"vendor.js",
+			(dir) => {
+				mkdirSync(join(dir, "vendor.js"));
+				writeFileSync(join(dir, "vendor.js", "inner.ts"), PROBE);
+				git(dir, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},vendor.js`);
+			},
+		],
+		[
+			"a symbolic link to a directory",
+			"link.ts",
+			(dir) => {
+				mkdirSync(join(dir, "folder"));
+				symlinkSync("folder", join(dir, "link.ts"));
+			},
+		],
+		["a dangling symbolic link", "link.ts", (dir) => symlinkSync("gone", join(dir, "link.ts"))],
+		["a symbolic link to itself", "link.ts", (dir) => symlinkSync("link.ts", join(dir, "link.ts"))],
+		[
+			"a tracked file whose folder is now a file",
+			"folder/a.ts",
+			(dir) => {
+				mkdirSync(join(dir, "folder"));
+				writeFileSync(join(dir, "folder/a.ts"), PROBE);
+				git(dir, "add", ".");
+				rmSync(join(dir, "folder"), { recursive: true });
+				writeFileSync(join(dir, "folder"), "");
+			},
+		],
+	])("skips %s, and still reports the file beside it", (_case, entry, create) => {
+		const dir = repository({ "ok.ts": PROBE });
+		create(dir);
+		// Git lists the entry, so the check does meet it.
+		expect(git(dir, "ls-files", "--cached", "--others")).toMatch(new RegExp(`^${entry}/?$`, "m"));
+		expect(checkRepository(dir)).toEqual(["ok.ts:1: biome-ignore-all"]);
+	});
+
 	it("stands in no file of this repository: use a one-line `biome-ignore` instead", () => {
 		expect(checkRepository(ROOT)).toEqual([]);
+	});
+});
+
+// A commit hook runs with git's own variables set, and they outrank the working directory: a probe
+// staged under them lands in the commit being made.
+describe("git, with the variables of another repository inherited", () => {
+	const inherited: Array<[string, (other: string) => Record<string, string>]> = [
+		["GIT_DIR", (other) => ({ GIT_DIR: join(other, ".git") })],
+		["GIT_WORK_TREE", (other) => ({ GIT_WORK_TREE: other })],
+		["GIT_INDEX_FILE", (other) => ({ GIT_INDEX_FILE: join(other, ".git/index") })],
+		["GIT_OBJECT_DIRECTORY", (other) => ({ GIT_OBJECT_DIRECTORY: join(other, ".git/objects") })],
+		[
+			"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			(other) => ({ GIT_ALTERNATE_OBJECT_DIRECTORIES: join(other, ".git/objects") }),
+		],
+		["GIT_COMMON_DIR", (other) => ({ GIT_COMMON_DIR: join(other, ".git") })],
+		["GIT_CONFIG", (other) => ({ GIT_CONFIG: join(other, ".git/config") })],
+		["GIT_GRAFT_FILE", (other) => ({ GIT_GRAFT_FILE: join(other, ".git/info/grafts") })],
+		["GIT_SHALLOW_FILE", (other) => ({ GIT_SHALLOW_FILE: join(other, ".git/shallow") })],
+		["GIT_PREFIX", () => ({ GIT_PREFIX: "src/" })],
+		[
+			"core.worktree in GIT_CONFIG_COUNT",
+			(other) => ({
+				GIT_CONFIG_COUNT: "1",
+				GIT_CONFIG_KEY_0: "core.worktree",
+				GIT_CONFIG_VALUE_0: other,
+			}),
+		],
+		[
+			"GIT_DIR and GIT_INDEX_FILE, as in the hook of a linked worktree",
+			(other) => ({ GIT_DIR: join(other, ".git"), GIT_INDEX_FILE: join(other, ".git/index") }),
+		],
+	];
+	const sites = ["repository()", "git add", "checkRepository()"] as const;
+
+	const state = (dir: string): string[] => [
+		git(dir, "ls-files", "--stage"),
+		git(dir, "status", "--porcelain"),
+	];
+
+	/** What the three call sites give, with the variables set for one of them alone. */
+	const run = (site?: (typeof sites)[number], variables: Record<string, string> = {}) => {
+		const at = <T>(name: (typeof sites)[number], call: () => T): T => {
+			if (name !== site) return call();
+			for (const [key, value] of Object.entries(variables)) vi.stubEnv(key, value);
+			try {
+				return call();
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		};
+		const dir = at("repository()", () => repository({ "tracked.ts": PROBE }));
+		at("git add", () => git(dir, "add", "."));
+		writeFileSync(join(dir, "untracked.ts"), PROBE);
+		const found = at("checkRepository()", () => checkRepository(dir));
+		return { found: found.sort(), state: state(dir) };
+	};
+
+	describe.each(inherited)("%s", (_name, variables) => {
+		it.each(sites)("changes nothing for %s", (site) => {
+			const other = repository({ "other.ts": "export const other = 1;\n" });
+			git(other, "add", ".");
+			const before = state(other);
+			const expected = run();
+			expect(expected.found).toEqual([
+				"tracked.ts:1: biome-ignore-all",
+				"untracked.ts:1: biome-ignore-all",
+			]);
+			expect(run(site, variables(other))).toEqual(expected);
+			expect(state(other)).toEqual(before);
+		});
 	});
 });
