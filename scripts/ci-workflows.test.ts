@@ -95,13 +95,23 @@ describe("CI workflow", () => {
 	it("checks the template as a new project too, in this repository alone", () => {
 		expect(ci.jobs["new-project"].name).toBe("New project");
 		expect(ci.jobs["new-project"].if).toBe("github.repository == 'auditmos/hono-on-cf'");
-		expect(collectRunCommands({ jobs: { project: ci.jobs["new-project"] } })).toEqual([
+		expect(collectRunCommands({ jobs: { project: ci.jobs["new-project"] } }).slice(0, 2)).toEqual([
 			"pnpm install --frozen-lockfile",
 			"printf 'my-app\\nexample.com\\n' | pnpm run init-project",
-			"pnpm run lint:ci",
-			"pnpm run types",
-			"pnpm run test",
 		]);
+	});
+
+	// The job `checks` is the reference: a check added there and not here fails.
+	it("runs on the new project every check that the job `checks` runs, in the same order", () => {
+		const stepsAfter = (job: string, name: string): WorkflowStep[] => {
+			const steps: WorkflowStep[] = ci.jobs[job].steps;
+			const index = steps.findIndex((step) => step.name === name);
+			expect(index).toBeGreaterThan(-1);
+			return steps.slice(index + 1);
+		};
+		const checks = stepsAfter("checks", "Install dependencies");
+		expect(checks).not.toEqual([]);
+		expect(stepsAfter("new-project", "Initialize the project")).toEqual(checks);
 	});
 
 	it("only reads the repository, and needs no secret, so a credential-less clone stays green", () => {
