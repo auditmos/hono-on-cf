@@ -128,7 +128,7 @@ Uses [Vitest](https://vitest.dev) with workspace projects. Each package can also
 
 ## Deployment
 
-Deploys run in CI ([.github/workflows/deploy.yml](./.github/workflows/deploy.yml)), not from a laptop. No push starts that workflow: [.github/workflows/release.yml](./.github/workflows/release.yml) does, once a merge to `main` has passed its checks.
+Deploys run in CI ([.github/workflows/deploy.yml](./.github/workflows/deploy.yml)), not from a laptop. No push starts that workflow: [.github/workflows/release.yml](./.github/workflows/release.yml) does, once a merge to `main` has passed its checks. In the template's own repository it starts none.
 
 | What starts it | Deploys to |
 |---------|-----------|

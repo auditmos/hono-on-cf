@@ -83,8 +83,10 @@ jobs:
 
       # The deploys start here, so they run only after the checks and the release
       # succeeded. A push or a tag made with GITHUB_TOKEN starts no workflow;
-      # workflow_dispatch is the documented exception.
+      # workflow_dispatch is the documented exception. The template itself is never
+      # deployed, so in its own repository both steps are skipped.
       - name: Start the staging deploy
+        if: github.repository != 'auditmos/hono-on-cf'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -92,7 +94,7 @@ jobs:
 
       # From the tag, so production gets exactly the commit that was released.
       - name: Start the production deploy
-        if: steps.released.outputs.tag != ''
+        if: github.repository != 'auditmos/hono-on-cf' && steps.released.outputs.tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

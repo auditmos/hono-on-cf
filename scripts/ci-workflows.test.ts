@@ -242,10 +242,13 @@ describe("release workflow", () => {
 		expect(release.permissions?.actions).toBe("write");
 	});
 
+	// The template is never deployed; a project made from it is.
+	const NOT_THE_TEMPLATE = "github.repository != 'auditmos/hono-on-cf'";
+
 	it("starts the staging deploy from main on every run, once the release step is through", () => {
 		const staging = indexOfStep("Start the staging deploy");
 		expect(staging).toBeGreaterThan(semanticRelease);
-		expect(steps[staging]?.if).toBeUndefined();
+		expect(steps[staging]?.if).toBe(NOT_THE_TEMPLATE);
 		expect(steps[staging]?.run).toBe(
 			"gh workflow run deploy.yml --ref main -f environment=staging",
 		);
@@ -257,7 +260,7 @@ describe("release workflow", () => {
 		const production = indexOfStep("Start the production deploy");
 		expect(released).toBeGreaterThan(semanticRelease);
 		expect(production).toBeGreaterThan(released);
-		expect(steps[production]?.if).toBe("steps.released.outputs.tag != ''");
+		expect(steps[production]?.if).toBe(`${NOT_THE_TEMPLATE} && steps.released.outputs.tag != ''`);
 		expect(steps[production]?.env?.RELEASE_TAG).toBe(expression("steps.released.outputs.tag"));
 		expect(steps[production]?.run).toBe(
 			'gh workflow run deploy.yml --ref "$RELEASE_TAG" -f environment=production',

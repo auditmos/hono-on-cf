@@ -69,7 +69,7 @@ Commits follow Conventional Commits. A push to `main` runs `.github/workflows/re
 
 Deploys run in CI (`.github/workflows/deploy.yml`), never from a local command — there is no `deploy` script in any package, deliberately.
 
-- Only a dispatch starts `deploy.yml`, and it names the environment; no push or tag does. `release.yml` sends one once the checks and the release succeeded: staging from `main` on every run, production from the new tag when that run cut a release. A manual run picks either.
+- Only a dispatch starts `deploy.yml`, and it names the environment; no push or tag does. `release.yml` sends one once the checks and the release succeeded: staging from `main` on every run, production from the new tag when that run cut a release. In the template's own repository it sends none. A manual run picks either.
 - One deploy runs per environment at a time. Production waits for the reviewer its GitHub environment requires.
 - The Worker's name and its readiness URL come from `scripts/deploy-target.ts`, which reads them from `cloudflare.config.ts`, not from workflow YAML, so they are unit-tested.
 - Every deploy uploads a version, canaries 10% of traffic, gates on `GET /health/ready` pinned to that version, then promotes to 100%. A failed gate halts and rolls back.
