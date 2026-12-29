@@ -1,3 +1,16 @@
+# [2.2.0](https://github.com/auditmos/hono-on-cf/compare/v2.1.0...v2.2.0) (2026-12-29)
+
+
+### Bug Fixes
+
+* refuse -- in a deploy script, which cf ignored and deployed ([#88](https://github.com/auditmos/hono-on-cf/issues/88)) ([26ebaf4](https://github.com/auditmos/hono-on-cf/commit/26ebaf42edaecc5aa064d705076e4d7db06ca43a))
+* the printed cf sign-in command works from the repository root ([#90](https://github.com/auditmos/hono-on-cf/issues/90)) ([3d68f67](https://github.com/auditmos/hono-on-cf/commit/3d68f673f3d1567381b8dca817fa3e61a7ffeeb5))
+
+
+### Features
+
+* add deploy:staging and deploy:production scripts ([#86](https://github.com/auditmos/hono-on-cf/issues/86)) ([7934062](https://github.com/auditmos/hono-on-cf/commit/79340622dd5cd56b1e402a746a6512cc5844bb47))
+
 # [2.1.0](https://github.com/auditmos/hono-on-cf/compare/v2.0.2...v2.1.0) (2026-12-22)
 
 
