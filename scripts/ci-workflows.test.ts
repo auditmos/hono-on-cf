@@ -99,34 +99,87 @@ describe("compatibility-date bump workflow", () => {
 	});
 });
 
+// The weekly job checks nothing itself. A check that failed there ended the job
+// before the pull request existed, so the bump reached nobody. The pull request
+// always opens, and the pull-request workflow runs on its branch, where a
+// failure is a red check on a diff. The same job runs in all four templates.
 describe("dependency bump workflow", () => {
-	const steps = collectSteps(readWorkflow("deps-update.yml"));
+	const workflow = readWorkflow("deps-update.yml");
+	const raw = readFileSync(join(WORKFLOWS_DIR, "deps-update.yml"), "utf8");
+	const steps = collectSteps(workflow);
+	const runs = steps.flatMap((step) => (step.run ? [step.run] : []));
+	const open = steps.findIndex((step) => step.uses?.startsWith("peter-evans/create-pull-request"));
 	const indexOfRun = (fragment: string): number =>
 		steps.findIndex((step) => step.run?.includes(fragment));
+	const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
+		scripts: Record<string, string>;
+	};
 
-	it("regenerates the runtime types a cf bump invalidates, before opening its pull request", () => {
-		// A cf bump ships a newer workerd, which stales the committed types;
-		// without regenerating, the freshness check fails every weekly run.
-		const bump = indexOfRun("pnpm run deps:update");
-		const typegen = indexOfRun("cf-typegen");
-		const open = steps.findIndex((step) =>
-			step.uses?.startsWith("peter-evans/create-pull-request"),
-		);
-
-		expect(bump).toBeGreaterThanOrEqual(0);
-		expect(typegen).toBeGreaterThan(bump);
-		expect(open).toBeGreaterThan(typegen);
+	it("bumps, resolves the lockfile, then syncs what follows the bumped packages", () => {
+		expect(runs.slice(0, 4)).toEqual([
+			"pnpm install --frozen-lockfile",
+			"pnpm run deps:update",
+			"pnpm install --no-frozen-lockfile",
+			"pnpm run --if-present deps:sync",
+		]);
+		expect(open).toBeGreaterThan(indexOfRun("deps:sync"));
 	});
 
-	it("regenerates without seeding a secrets file", () => {
-		// The config declares every secret by name, so the generated types no longer
-		// depend on a `.dev.vars` that CI does not have.
-		expect(steps[indexOfRun("cf-typegen")]?.run).toBe("pnpm --filter data-service cf-typegen");
+	it("regenerates the runtime types a cf bump invalidates, as its sync", () => {
+		// A cf bump ships a newer workerd, which stales the committed types;
+		// without regenerating, the freshness check fails on every such pull
+		// request. The config declares every secret by name, so the generated
+		// types need no `.dev.vars`, which CI does not have.
+		expect(pkg.scripts["deps:sync"]).toBe("pnpm --filter data-service cf-typegen");
+	});
+
+	it("runs no check that could stop the pull request from opening", () => {
+		const before = steps.slice(0, open).map((step) => step.run ?? "");
+		for (const gate of [
+			"pnpm run lint:ci",
+			"pnpm run types",
+			"pnpm run test",
+			"pnpm run knip",
+			"pnpm run check:docs",
+			"pnpm run check:runtime-types",
+		]) {
+			expect(before).not.toContain(gate);
+		}
+	});
+
+	it("opens the pull request as github-actions[bot], so CODEOWNERS requests the review", () => {
+		// A personal token would make its owner the author, and GitHub requests
+		// no review from the author: that request is the email.
+		expect(steps[open]?.with?.token).toMatch(/^\$\{\{ secrets\.GITHUB_TOKEN \}\}$/);
+		expect(raw).not.toMatch(/secrets\.(?!GITHUB_TOKEN\b)\w+/);
+		expect(readFileSync(join(ROOT, ".github", "CODEOWNERS"), "utf8")).toMatch(/^\*\s+@\S+/m);
+	});
+
+	it("starts the pull-request workflow on its branch once the pull request is open", () => {
+		// GitHub parks the `pull_request` run of a GITHUB_TOKEN pull request
+		// until someone approves it. A dispatched run needs no approval.
+		const dispatch = indexOfRun("gh workflow run pull-request.yml --ref chore/deps-update");
+		expect(dispatch).toBeGreaterThan(open);
+		expect(workflow.permissions?.actions).toBe("write");
+	});
+
+	it("comments on a pull request it updated, so the owner hears of it again", () => {
+		const comment = steps[indexOfRun("gh pr comment")];
+		expect(comment?.if).toBe("steps.pr.outputs.pull-request-operation == 'updated'");
+	});
+
+	it("is scheduled weekly, off the top of the hour", () => {
+		// GitHub delays scheduled runs the most at minute 0.
+		const [minute, , , , weekday] = String(workflow.on.schedule[0].cron).split(" ");
+		expect(minute).not.toBe("0");
+		expect(weekday).toBe("1");
 	});
 });
 
+// compat-date.yml still opens its pull request the older way: with a token that
+// starts CI when one is configured, and its gates inline when none is.
 describe("bot pull requests trigger checks", () => {
-	const BOT_WORKFLOWS = ["deps-update.yml", "compat-date.yml"] as const;
+	const BOT_WORKFLOWS = ["compat-date.yml"] as const;
 
 	for (const file of BOT_WORKFLOWS) {
 		it(`${file} opens its pull request with a token that starts CI`, () => {
@@ -181,6 +234,12 @@ describe("pull-request workflow", () => {
 
 	it("triggers on pull_request", () => {
 		expect(pr.on).toHaveProperty("pull_request");
+	});
+
+	it("can be started on a branch, which is how the weekly bump gets its checks", () => {
+		expect(pr.on).toHaveProperty("workflow_dispatch");
+		// A dispatched run has no pull request number to group by.
+		expect(pr.concurrency.group).toContain("github.event.pull_request.number || github.ref");
 	});
 
 	it("invokes the reusable checks workflow instead of duplicating steps", () => {

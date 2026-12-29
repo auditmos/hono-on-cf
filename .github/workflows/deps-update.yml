@@ -1,11 +1,18 @@
 name: Deps update
 
+# The same job in all four templates (tstack-on-cf, hono-on-cf, saas-on-cf,
+# astro-on-cf). Only the Node version source and the CI workflow's file name
+# differ: change one, change the others.
+
 on:
   schedule:
-    - cron: "0 6 * * 1" # Monday 06:00 UTC (07:00/08:00 PL)
+    # Off the top of the hour, where GitHub delays scheduled runs the most: the
+    # 06:00 slot started 6 to 19 hours late.
+    - cron: "17 5 * * 1" # Monday 05:17 UTC
   workflow_dispatch:
 
 permissions:
+  actions: write # start CI on the pull request's branch
   contents: write
   pull-requests: write
 
@@ -16,11 +23,8 @@ concurrency:
 env:
   # Future-proof: opt into Node 24 for JS actions before GH forces it (2026-06-02 default, 2026-09-16 hard cutoff)
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  # `pnpm install` runs `prepare` -> simple-git-hooks, which installs the pre-push
-  # hook into the CI runner, where it then fires on every automated push
-  # (create-pull-request, semantic-release) and can reject the push over checks
-  # CI has already run. Hooks are a local dev net; the explicit steps below are
-  # the CI contract, and they report per-step instead of failing inside a push.
+  # `prepare` installs the git hooks in the runner too. They are a local safety net
+  # and must not fire on an automated push.
   SKIP_SIMPLE_GIT_HOOKS: "1"
 
 jobs:
@@ -31,26 +35,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      # A pull request opened with the default GITHUB_TOKEN deliberately starts no
-      # workflow runs, so bot pull requests would arrive unchecked. BOT_PR_TOKEN
-      # is a human-provisioned token that does trigger them. Its presence decides
-      # where the gates run: on the pull request when it is set, inline here when
-      # it is not. A clone with no secret still gets a working bot — its pull
-      # request is simply validated before it opens rather than on it.
-      - name: Detect CI-triggering token
-        id: bot_pr_token
-        env:
-          BOT_PR_TOKEN: ${{ secrets.BOT_PR_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [[ -n "${BOT_PR_TOKEN:-}" ]]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-            echo "BOT_PR_TOKEN is set — this pull request runs the standard checks."
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::BOT_PR_TOKEN is not configured, so this pull request will not start CI. Running the gates inline instead. Add a repository secret named BOT_PR_TOKEN — a fine-grained personal access token with contents:write and pull-requests:write — to have bot pull requests checked exactly like human ones."
-          fi
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -70,48 +54,59 @@ jobs:
       - name: Refresh lockfile
         run: pnpm install --no-frozen-lockfile
 
-      # A cf bump ships a newer workerd, which invalidates the committed runtime
-      # types, so regenerate them in the same pull request. Without this the
-      # freshness check fails every run that picks up a cf release.
-      - name: Regenerate runtime types
-        run: pnpm --filter data-service cf-typegen
+      # What a bump leaves behind and only this repository knows how to redo,
+      # as its `deps:sync` script. A repository without one skips the step.
+      - name: Sync what follows the bumped packages
+        run: pnpm run --if-present deps:sync
 
-      # Gates only where the pull request itself will not be checked. With the
-      # token set these run on the pull request instead, so a bump that breaks a
-      # typecheck fails on a reviewable diff rather than aborting before one exists.
-      - name: Lint
-        if: steps.bot_pr_token.outputs.configured != 'true'
-        run: pnpm run lint:ci
-
-      - name: Type check
-        if: steps.bot_pr_token.outputs.configured != 'true'
-        run: pnpm run types
-
-      - name: Test
-        if: steps.bot_pr_token.outputs.configured != 'true'
-        run: pnpm run test
-
-      - name: Knip
-        if: steps.bot_pr_token.outputs.configured != 'true'
-        run: pnpm run knip
-
+      # No check runs in this job. One that failed would end it before the pull
+      # request exists, and the bump would reach nobody: tstack-on-cf went nine
+      # weeks without a pull request that way. CI runs on the pull request
+      # instead, where a failure is a red check on a diff to fix or close.
       - name: Open PR
+        id: pr
         uses: peter-evans/create-pull-request@v8
         with:
-          token: ${{ secrets.BOT_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          # GITHUB_TOKEN on purpose. The author stays github-actions[bot], so
+          # CODEOWNERS requests a review from the owner, and that request is the
+          # email. A personal token would make its owner the author, whom GitHub
+          # never asks to review their own pull request.
+          token: ${{ secrets.GITHUB_TOKEN }}
           branch: chore/deps-update
           delete-branch: true
           commit-message: "chore(deps): weekly minor + patch bumps"
           title: "chore(deps): weekly minor + patch bumps"
           body: |
-            Automated weekly run of `pnpm deps:update` (`taze -r -w`) +
-            `pnpm install`. Walks every workspace package — root, apps/*,
-            packages/* — so sub-package versions stay in sync.
+            Automated weekly run of `pnpm deps:update` (taze, minor and patch
+            only), `pnpm install` and, where the repository has one,
+            `pnpm deps:sync`.
 
-            Checks run on this pull request like they do on any other, so a
-            bump that breaks lint, types, tests or knip fails here on a
-            reviewable diff. Where `BOT_PR_TOKEN` is not configured this job
-            runs those same gates itself before opening the PR instead.
+            Nothing was checked before this pull request opened. The job starts
+            the CI workflow on this branch, so the checks a human pull request
+            gets appear here: merge when they are green, and when one is red
+            fix it on this branch or close the pull request.
 
-            Close this PR if anything looks off and run the bumps manually.
+            The `pull_request` run GitHub lists as awaiting approval is the
+            same workflow. It needs no click.
           labels: dependencies, automated
+
+      # The `pull_request` run for a PR GITHUB_TOKEN created is parked in
+      # `action_required` until a human approves it. workflow_dispatch is an
+      # explicit exception to that gate, so request the run against the branch
+      # the PR was opened from and get the checks without the approval click.
+      - name: Run CI on the pull request branch
+        if: steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run pull-request.yml --ref chore/deps-update
+
+      # A review is requested once, when the pull request opens. One left open
+      # is force-pushed the week after without a word, so say it moved.
+      - name: Say the open pull request moved
+        if: steps.pr.outputs.pull-request-operation == 'updated'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+        run: gh pr comment "$PR_NUMBER" --body "This week's bumps replaced the ones here, and CI is running on them again."

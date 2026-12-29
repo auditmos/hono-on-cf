@@ -31,6 +31,7 @@
 		"knip": "knip",
 		"deps": "taze -r",
 		"deps:update": "taze -r -w",
+		"deps:sync": "pnpm --filter data-service cf-typegen",
 		"deps:major": "taze -r major",
 		"deps:major:update": "taze -r major -w",
 		"test": "vitest run",
