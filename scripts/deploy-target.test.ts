@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { resolveDeployEnvironment, resolveReadinessUrl, resolveWorkerName } from "./deploy-target";
+import { resolveReadinessUrl, resolveWorkerName } from "./deploy-target";
 
 const ROOT = join(import.meta.dirname, "..");
 const DEPLOY_TARGET = join(ROOT, "scripts/deploy-target.ts");
@@ -30,66 +30,6 @@ export default ({ mode }: { mode: string }) => ({ worker: workers[mode] });
 	);
 	return root;
 }
-
-describe("resolveDeployEnvironment", () => {
-	it("sends a push to main to staging", () => {
-		expect(resolveDeployEnvironment({ eventName: "push", ref: "refs/heads/main" })).toBe("staging");
-	});
-
-	it("sends a version tag to production", () => {
-		expect(resolveDeployEnvironment({ eventName: "push", ref: "refs/tags/v1.2.3" })).toBe(
-			"production",
-		);
-	});
-
-	it("honours an explicit manual dispatch", () => {
-		expect(
-			resolveDeployEnvironment({
-				eventName: "workflow_dispatch",
-				ref: "refs/heads/main",
-				input: "production",
-			}),
-		).toBe("production");
-		expect(
-			resolveDeployEnvironment({
-				eventName: "workflow_dispatch",
-				ref: "refs/heads/main",
-				input: "staging",
-			}),
-		).toBe("staging");
-	});
-
-	it("never reaches production from a branch push, whatever the branch is called", () => {
-		const branches = [
-			"refs/heads/main",
-			"refs/heads/production",
-			"refs/heads/v1.2.3",
-			"refs/heads/release/production",
-			"refs/heads/feature/x",
-		];
-		for (const ref of branches) {
-			expect(resolveDeployEnvironment({ eventName: "push", ref })).not.toBe("production");
-		}
-	});
-
-	it("deploys nothing from a ref it does not recognise", () => {
-		expect(resolveDeployEnvironment({ eventName: "push", ref: "refs/heads/feature/x" })).toBeNull();
-		expect(resolveDeployEnvironment({ eventName: "push", ref: "refs/tags/nightly" })).toBeNull();
-		expect(
-			resolveDeployEnvironment({ eventName: "pull_request", ref: "refs/heads/main" }),
-		).toBeNull();
-	});
-
-	it("refuses a dispatch input that names no known environment", () => {
-		expect(
-			resolveDeployEnvironment({
-				eventName: "workflow_dispatch",
-				ref: "refs/heads/main",
-				input: "prod",
-			}),
-		).toBeNull();
-	});
-});
 
 describe("resolveReadinessUrl", () => {
 	it("probes the environment's custom domain, not its liveness endpoint", async () => {
@@ -138,24 +78,36 @@ describe("deploy-target CLI", () => {
 		return { stdout: result.stdout, stderr: result.stderr, status: result.status ?? -1 };
 	}
 
-	it("emits the resolved environment as workflow output", () => {
+	it("emits the target of the environment asked for as workflow output", () => {
 		const root = makeFixture({
 			staging: { name: "svc-staging", domains: ["api-staging.example.com"] },
+			production: { name: "svc", domains: ["api.example.com"] },
 		});
-		const { stdout, status } = run(["--event", "push", "--ref", "refs/heads/main", "--root", root]);
+		const { stdout, status } = run(["--environment", "production", "--root", root]);
 		expect(status).toBe(0);
 		expect(stdout.trim().split("\n")).toEqual([
-			"environment=staging",
-			"readiness_url=https://api-staging.example.com/health/ready",
-			"worker_name=svc-staging",
+			"readiness_url=https://api.example.com/health/ready",
+			"worker_name=svc",
 		]);
 	});
 
-	it("reports that nothing deploys rather than guessing", () => {
-		const { stdout, status } = run(["--event", "push", "--ref", "refs/heads/topic"]);
-		expect(status).toBe(0);
-		expect(stdout).toContain("environment=");
-		expect(stdout).not.toMatch(/environment=(staging|production)/);
+	// A dispatch names its environment. Nothing is inferred from an event or a
+	// ref, so no push, branch name or tag can stand in for that choice.
+	it.each([
+		["a name outside the two it deploys", ["--environment", "prod"]],
+		["the dev environment", ["--environment", "dev"]],
+		["no environment at all", []],
+		["a push to main", ["--event", "push", "--ref", "refs/heads/main"]],
+		["a version tag", ["--event", "push", "--ref", "refs/tags/v1.2.3"]],
+	])("fails on %s, and emits nothing", (_label, args) => {
+		const root = makeFixture({
+			staging: { name: "svc-staging", domains: ["api-staging.example.com"] },
+			production: { name: "svc", domains: ["api.example.com"] },
+		});
+		const { stdout, stderr, status } = run([...args, "--root", root]);
+		expect(status).toBe(1);
+		expect(stdout).toBe("");
+		expect(stderr).toContain("--environment staging or --environment production");
 	});
 
 	it("refuses to deploy an environment it cannot probe", () => {
@@ -163,7 +115,7 @@ describe("deploy-target CLI", () => {
 		// domain is bound, so no readiness gate is possible. Fail before uploading
 		// anything rather than promote a version nobody is watching.
 		const root = makeFixture({ staging: { name: "svc-staging" } });
-		const { stderr, status } = run(["--event", "push", "--ref", "refs/heads/main", "--root", root]);
+		const { stderr, status } = run(["--environment", "staging", "--root", root]);
 		expect(status).not.toBe(0);
 		expect(stderr).toContain("no custom domain");
 		expect(stderr).toContain("init-project");

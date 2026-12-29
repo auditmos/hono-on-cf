@@ -1,10 +1,14 @@
 /**
  * Deploy target resolution.
  *
- * Decides which environment a workflow run deploys to, and where its readiness
- * probe lives. Both answers are derived from committed configuration rather than
- * restated in workflow YAML, so the rules are testable and cannot drift from the
+ * Tells a deploy what it needs to know about the environment it was started
+ * for: the name the Worker runs under there, and where its readiness probe
+ * lives. Both answers are derived from committed configuration rather than
+ * restated in workflow YAML, so they are testable and cannot drift from the
  * Worker they describe.
+ *
+ * Which environment a run deploys is not decided here: the dispatch that starts
+ * deploy.yml names it.
  *
  * Reads the filesystem only — no network, no credentials.
  */
@@ -17,33 +21,6 @@ export type DeployEnvironment = "staging" | "production";
 
 /** The endpoint that verifies database connectivity, unlike `/health/live`. */
 const READINESS_PATH = "/health/ready";
-
-export type DeployTrigger = {
-	/** GitHub event name, e.g. `push` or `workflow_dispatch`. */
-	eventName: string;
-	/** Full ref, e.g. `refs/heads/main` or `refs/tags/v1.2.3`. */
-	ref: string;
-	/** The `environment` input, present only on a manual dispatch. */
-	input?: string;
-};
-
-/**
- * Returns the environment this trigger deploys to, or `null` when it deploys
- * nothing. Production is reachable only from a version tag or an explicit
- * manual dispatch — never from a branch push, whatever the branch is called.
- */
-export function resolveDeployEnvironment(trigger: DeployTrigger): DeployEnvironment | null {
-	const { eventName, ref, input } = trigger;
-
-	if (eventName === "workflow_dispatch") return isDeployEnvironment(input) ? input : null;
-
-	if (eventName !== "push") return null;
-	if (ref === "refs/heads/main") return "staging";
-	// Only a version tag promotes. Matching on the `refs/tags/` prefix — never on
-	// the bare name — is what keeps a branch called `v1.2.3` out of production.
-	if (/^refs\/tags\/v\d+\.\d+\.\d+/.test(ref)) return "production";
-	return null;
-}
 
 function isDeployEnvironment(value: string | undefined): value is DeployEnvironment {
 	return value === "staging" || value === "production";
@@ -85,7 +62,7 @@ export async function resolveReadinessUrl(
 //
 // Emits `key=value` lines for a workflow to append to $GITHUB_OUTPUT:
 //
-//   tsx scripts/deploy-target.ts --event push --ref "$GITHUB_REF" >> "$GITHUB_OUTPUT"
+//   tsx scripts/deploy-target.ts --environment staging >> "$GITHUB_OUTPUT"
 
 function readFlag(argv: string[], flag: string): string | undefined {
 	const index = argv.indexOf(flag);
@@ -94,18 +71,14 @@ function readFlag(argv: string[], flag: string): string | undefined {
 
 async function main(argv: string[]): Promise<void> {
 	const root = readFlag(argv, "--root") ?? resolve(dirname(fileURLToPath(import.meta.url)), "..");
-	const environment = resolveDeployEnvironment({
-		eventName: readFlag(argv, "--event") ?? "",
-		ref: readFlag(argv, "--ref") ?? "",
-		input: readFlag(argv, "--input"),
-	});
+	const environment = readFlag(argv, "--environment");
 
-	if (!environment) {
-		// Not an error: most runs of most workflows deploy nothing.
-		console.log("environment=");
-		console.log("readiness_url=");
-		console.log("worker_name=");
-		return;
+	if (!isDeployEnvironment(environment)) {
+		console.error(
+			`✗ "${environment ?? ""}" is not an environment the pipeline deploys.\n` +
+				"  Pass --environment staging or --environment production.",
+		);
+		process.exit(1);
 	}
 
 	const readinessUrl = await resolveReadinessUrl(root, environment);
@@ -118,7 +91,6 @@ async function main(argv: string[]): Promise<void> {
 		process.exit(1);
 	}
 
-	console.log(`environment=${environment}`);
 	console.log(`readiness_url=${readinessUrl}`);
 	console.log(`worker_name=${(await resolveWorkerName(root, environment)) ?? ""}`);
 }

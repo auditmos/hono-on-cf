@@ -56,8 +56,10 @@ describe("no empty submodule file", () => {
 });
 
 describe("pinned Node version", () => {
-	it(".nvmrc pins Node 24, the oldest major portless runs on", () => {
-		expect(read(".nvmrc").trim()).toBe("24");
+	it(".node-version pins one exact release of Node 24, the oldest major portless runs on", () => {
+		// A bare major is an alias: it moves the runtime under a green build.
+		expect(read(".node-version")).toMatch(/^24\.\d+\.\d+\n$/);
+		expect(existsSync(join(ROOT, ".nvmrc")), "a second pin would drift from the first").toBe(false);
 	});
 
 	it.each(["package.json", "apps/data-service/package.json", "packages/data-ops/package.json"])(
@@ -67,14 +69,27 @@ describe("pinned Node version", () => {
 		},
 	);
 
-	it("every workflow's setup-node step reads the pinned version, none float on lts/*", () => {
-		for (const workflow of ["checks.yml", "release.yml", "deps-update.yml", "compat-date.yml"]) {
-			const content = read(`.github/workflows/${workflow}`);
-			expect(content, `${workflow} should not float on lts/*`).not.toContain("node-version: lts/*");
-			expect(content, `${workflow} should read the pinned .nvmrc`).toContain(
-				"node-version-file: .nvmrc",
-			);
-		}
+	it.each([
+		"ci.yml",
+		"release.yml",
+		"deploy.yml",
+		"deps-update.yml",
+		"compat-date.yml",
+		"deps-report.yml",
+	])("every setup-node step of %s reads the pinned version", (workflow) => {
+		const content = read(`.github/workflows/${workflow}`);
+		const setups = content.match(/uses: actions\/setup-node@/g) ?? [];
+		expect(setups.length).toBeGreaterThan(0);
+		expect(content.match(/node-version-file: \.node-version\n/g) ?? []).toHaveLength(setups.length);
+		expect(content).not.toMatch(/^\s*node-version:/m);
+	});
+
+	// taze 21 bumps `.node-version` along with the dependencies unless it gets
+	// `--no-node-version`. taze 19 never reads the file, and rejects the flag.
+	it.each(["deps:update", "deps:major:update"])("%s leaves the pin where it is", (script) => {
+		const { scripts, devDependencies } = JSON.parse(read("package.json"));
+		const tazeMajor = Number(/\d+/.exec(devDependencies.taze)?.[0]);
+		expect(/\s--no-node-version\b/.test(scripts[script])).toBe(tazeMajor >= 21);
 	});
 });
 

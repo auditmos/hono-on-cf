@@ -42,17 +42,25 @@ After completing changes, run manually:
 3. `pnpm run check:docs` — fail if any doc names a directory, file, endpoint, script, scoped package or link that does not exist
 4. `pnpm run knip` — fail on unused files, exports and dependencies; also runs before every push
 
-All four run on every pull request, along with `pnpm run lint:ci`, so documentation drift blocks a merge the same way a failing test does. `pnpm run types` regenerates the Worker's types (gitignored, in `apps/data-service/.cloudflare/types`) before it checks them.
+All four run on every pull request, along with `pnpm run lint:ci` and a peer-dependency check, so documentation drift blocks a merge the same way a failing test does. `pnpm run types` regenerates the Worker's types (gitignored, in `apps/data-service/.cloudflare/types`) before it checks them.
 
 - Max 500 lines per source file — split if exceeding
 - Biome config: `biome.json` (root), plugins: `.biome-plugins/*.grit`
+- Node is pinned in `.node-version`, an exact release that every workflow reads. Bump it on purpose, in a commit of its own
+
+## Commits and releases
+
+A pull request runs `.github/workflows/ci.yml`: the peer-dependency check, lint, types, tests, the documentation check and knip, plus, in the template's own repository, lint and tests on a freshly initialised project. The two bots that open pull requests start the same workflow on their branch.
+
+Commits follow Conventional Commits. A push to `main` runs `.github/workflows/release.yml`: the same checks, then semantic-release (`.releaserc.json`), which cuts a release for a `feat:`, `fix:`, `perf:`, `revert:` or `refactor:` commit and none for `docs:`, `chore:`, `build:` or `test:`, then the deploys below. Never push a version tag by hand: semantic-release creates it. The git hooks run `lint:ci` before a commit and `types` and `knip` before a push.
 
 ## Deployment
 
 Deploys run in CI (`.github/workflows/deploy.yml`), never from a local command — there is no `deploy` script in any package, deliberately.
 
-- Push to `main` → staging. A `v*.*.*` tag → production. A manual run picks either.
-- The trigger→environment rule lives in `scripts/deploy-target.ts`, not in workflow YAML, so it is unit-tested.
+- Only a dispatch starts `deploy.yml`, and it names the environment; no push or tag does. `release.yml` sends one once the checks and the release succeeded: staging from `main` on every run, production from the new tag when that run cut a release. A manual run picks either.
+- One deploy runs per environment at a time. Production waits for the reviewer its GitHub environment requires.
+- The Worker's name and its readiness URL come from `scripts/deploy-target.ts`, which reads them from `cloudflare.config.ts`, not from workflow YAML, so they are unit-tested.
 - Every deploy uploads a version, canaries 10% of traffic, gates on `GET /health/ready` pinned to that version, then promotes to 100%. A failed gate halts and rolls back.
 - Absent `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` the job skips with a notice and stays green.
 - An environment binding no custom domain cannot be probed, so the pipeline refuses it rather than deploying blind.

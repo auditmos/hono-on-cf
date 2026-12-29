@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { load } from "js-yaml";
@@ -14,6 +15,11 @@ const WORKFLOWS_DIR = join(ROOT, ".github", "workflows");
 // biome-ignore lint/suspicious/noExplicitAny: raw parsed workflow YAML, shape varies by file
 function readWorkflow(name: string): any {
 	return load(readFileSync(join(WORKFLOWS_DIR, name), "utf8"));
+}
+
+/** A GitHub Actions expression, as a workflow file spells it. */
+function expression(body: string): string {
+	return `\${{ ${body} }}`;
 }
 
 function collectRunCommands(workflow: {
@@ -34,7 +40,7 @@ type WorkflowStep = {
 	if?: string;
 	run?: string;
 	uses?: string;
-	with?: Record<string, string>;
+	with?: Record<string, string | boolean>;
 	env?: Record<string, string>;
 };
 
@@ -44,31 +50,87 @@ function collectSteps(workflow: {
 	return Object.values(workflow.jobs ?? {}).flatMap((job) => job.steps ?? []);
 }
 
-describe("reusable checks workflow", () => {
-	const checks = readWorkflow("checks.yml");
+// One file holds the checks, under the names all four templates share: workflow
+// `CI`, job `checks` / `Checks`. A branch protection rule or a bot that names
+// one of them works in every repository.
+describe("CI workflow", () => {
+	const ci = readWorkflow("ci.yml");
+	const raw = readFileSync(join(WORKFLOWS_DIR, "ci.yml"), "utf8");
 
-	it("is triggered by workflow_call", () => {
-		expect(checks.on).toHaveProperty("workflow_call");
+	it("runs on a pull request, on a dispatch and when release.yml calls it", () => {
+		expect(ci.name).toBe("CI");
+		expect(Object.keys(ci.on).sort()).toEqual([
+			"pull_request",
+			"workflow_call",
+			"workflow_dispatch",
+		]);
 	});
 
-	it("runs lint, types, test, and knip", () => {
-		const commands = collectRunCommands(checks);
-		expect(commands).toContain("pnpm run lint:ci");
-		expect(commands).toContain("pnpm run types");
-		expect(commands).toContain("pnpm run test");
-		expect(commands).toContain("pnpm run knip");
+	it("can be started on a branch, which is how the bots' pull requests get their checks", () => {
+		// A dispatched run has no pull request number to group by.
+		expect(ci.concurrency.group).toContain("github.event.pull_request.number || github.ref");
 	});
 
-	it("requires no secrets, so a credential-less clone stays green", () => {
-		const raw = readFileSync(join(WORKFLOWS_DIR, "checks.yml"), "utf8");
+	it("never cancels the checks of a release", () => {
+		expect(ci.concurrency["cancel-in-progress"]).toBe(expression("github.event_name != 'push'"));
+	});
+
+	it("runs every check in the job `checks`, in one order", () => {
+		expect(ci.jobs.checks.name).toBe("Checks");
+		expect((ci.jobs.checks.steps as WorkflowStep[]).map((step) => step.name)).toEqual([
+			"Checkout",
+			"Setup pnpm",
+			"Setup Node.js",
+			"Install dependencies",
+			"Peer dependencies",
+			"Lint",
+			"Type check",
+			"Test",
+			"Documentation truth",
+			"Knip",
+		]);
+		expect(collectRunCommands({ jobs: { checks: ci.jobs.checks } })).toEqual([
+			"pnpm install --frozen-lockfile",
+			"pnpm peers check",
+			"pnpm run lint:ci",
+			"pnpm run types",
+			"pnpm run test",
+			"pnpm run check:docs",
+			"pnpm run knip",
+		]);
+	});
+
+	it("checks the template as a new project too, in this repository alone", () => {
+		expect(ci.jobs["new-project"].name).toBe("New project");
+		expect(ci.jobs["new-project"].if).toBe("github.repository == 'auditmos/hono-on-cf'");
+		expect(collectRunCommands({ jobs: { project: ci.jobs["new-project"] } })).toContain(
+			"pnpm exec tsx scripts/deploy-target.ts --environment staging",
+		);
+	});
+
+	it("only reads the repository, and needs no secret, so a credential-less clone stays green", () => {
+		expect(ci.permissions).toEqual({ contents: "read" });
 		expect(raw).not.toContain("secrets.");
+	});
+});
+
+describe("workflows that push nothing through git", () => {
+	it.each(["ci.yml", "release.yml", "deploy.yml"])("%s leaves no token in its checkout", (file) => {
+		// semantic-release pushes with the token in its own environment.
+		const checkouts = collectSteps(readWorkflow(file)).filter((step) =>
+			step.uses?.startsWith("actions/checkout@"),
+		);
+		expect(checkouts.length).toBeGreaterThan(0);
+		for (const checkout of checkouts) {
+			expect(checkout.with?.["persist-credentials"]).toBe(false);
+		}
 	});
 });
 
 // The weekly job checks nothing itself. A check that failed there ended the job
 // before the pull request existed, so the bump reached nobody. The pull request
-// always opens, and the pull-request workflow runs on its branch, where a
-// failure is a red check on a diff. The same job runs in all four templates.
+// always opens, and the CI workflow runs on its branch, where a failure is a
+// red check on a diff. The same job runs in all four templates.
 describe("dependency bump workflow", () => {
 	const workflow = readWorkflow("deps-update.yml");
 	const raw = readFileSync(join(WORKFLOWS_DIR, "deps-update.yml"), "utf8");
@@ -109,10 +171,10 @@ describe("dependency bump workflow", () => {
 		expect(readFileSync(join(ROOT, ".github", "CODEOWNERS"), "utf8")).toMatch(/^\*\s+@\S+/m);
 	});
 
-	it("starts the pull-request workflow on its branch once the pull request is open", () => {
+	it("starts the CI workflow on its branch once the pull request is open", () => {
 		// GitHub parks the `pull_request` run of a GITHUB_TOKEN pull request
 		// until someone approves it. A dispatched run needs no approval.
-		const dispatch = indexOfRun("gh workflow run pull-request.yml --ref chore/deps-update");
+		const dispatch = indexOfRun("gh workflow run ci.yml --ref chore/deps-update");
 		expect(dispatch).toBeGreaterThan(open);
 		expect(workflow.permissions?.actions).toBe("write");
 	});
@@ -130,39 +192,89 @@ describe("dependency bump workflow", () => {
 	});
 });
 
-describe("pull-request workflow", () => {
-	const pr = readWorkflow("pull-request.yml");
-
-	it("triggers on pull_request", () => {
-		expect(pr.on).toHaveProperty("pull_request");
-	});
-
-	it("can be started on a branch, which is how the weekly bump gets its checks", () => {
-		expect(pr.on).toHaveProperty("workflow_dispatch");
-		// A dispatched run has no pull request number to group by.
-		expect(pr.concurrency.group).toContain("github.event.pull_request.number || github.ref");
-	});
-
-	it("invokes the reusable checks workflow instead of duplicating steps", () => {
-		const jobs = Object.values(pr.jobs ?? {}) as Array<{ uses?: string }>;
-		expect(jobs.some((job) => job.uses === "./.github/workflows/checks.yml")).toBe(true);
-	});
-});
-
 describe("release workflow", () => {
 	const release = readWorkflow("release.yml");
+	const steps = (release.jobs.release.steps ?? []) as WorkflowStep[];
+	const indexOfStep = (name: string): number => steps.findIndex((step) => step.name === name);
+	const semanticRelease = steps.findIndex((step) => step.run === "npx semantic-release");
 
-	it("invokes the reusable checks workflow instead of duplicating steps", () => {
-		const jobs = Object.values(release.jobs ?? {}) as Array<{ uses?: string }>;
-		expect(jobs.some((job) => job.uses === "./.github/workflows/checks.yml")).toBe(true);
+	it("runs on a push to main and nothing else", () => {
+		expect(release.on).toEqual({ push: { branches: ["main"] } });
 	});
 
-	it("no longer runs its own copy of lint, types, test, or knip", () => {
+	it("calls the CI workflow instead of duplicating its steps", () => {
+		expect(release.jobs.ci).toEqual({
+			name: "CI",
+			uses: "./.github/workflows/ci.yml",
+			permissions: { contents: "read" },
+		});
 		const commands = collectRunCommands(release);
-		expect(commands).not.toContain("pnpm run lint:ci");
-		expect(commands).not.toContain("pnpm run types");
-		expect(commands).not.toContain("pnpm run test");
-		expect(commands).not.toContain("pnpm run knip");
+		for (const check of ["lint:ci", "types", "test", "check:docs", "knip"]) {
+			expect(commands).not.toContain(`pnpm run ${check}`);
+		}
+	});
+
+	it("releases only what passed those checks", () => {
+		expect(release.jobs.release.needs).toBe("ci");
+		expect(semanticRelease).toBeGreaterThan(0);
+	});
+
+	// A tag semantic-release pushes with GITHUB_TOKEN starts no workflow, so a
+	// `push: tags` trigger on deploy.yml never fired. A dispatch is the one event
+	// that token may raise.
+	it("may start a workflow, which is how the deploys begin", () => {
+		expect(release.permissions?.actions).toBe("write");
+	});
+
+	it("starts the staging deploy from main on every run, once the release step is through", () => {
+		const staging = indexOfStep("Start the staging deploy");
+		expect(staging).toBeGreaterThan(semanticRelease);
+		expect(steps[staging]?.if).toBeUndefined();
+		expect(steps[staging]?.run).toBe(
+			"gh workflow run deploy.yml --ref main -f environment=staging",
+		);
+		expect(steps[staging]?.env?.GH_TOKEN).toBe(expression("secrets.GITHUB_TOKEN"));
+	});
+
+	it("starts the production deploy from the new tag, and only when this run cut a release", () => {
+		const released = steps.findIndex((step) => step.id === "released");
+		const production = indexOfStep("Start the production deploy");
+		expect(released).toBeGreaterThan(semanticRelease);
+		expect(production).toBeGreaterThan(released);
+		expect(steps[production]?.if).toBe("steps.released.outputs.tag != ''");
+		expect(steps[production]?.env?.RELEASE_TAG).toBe(expression("steps.released.outputs.tag"));
+		expect(steps[production]?.run).toBe(
+			'gh workflow run deploy.yml --ref "$RELEASE_TAG" -f environment=production',
+		);
+	});
+
+	/** Runs the step's own script where HEAD carries the tags given, and returns its `tag` output. */
+	function releasedTag(tags: string[]): string | undefined {
+		const repo = mkdtempSync(join(tmpdir(), "released-tag-"));
+		const output = join(repo, "github-output");
+		// Neither the machine's git settings nor its hooks reach this repository.
+		const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+		const run = (command: string, args: string[]): void => {
+			execFileSync(command, args, { cwd: repo, env: { ...env, GITHUB_OUTPUT: output } });
+		};
+		try {
+			run("git", ["init", "--quiet"]);
+			run("git", [
+				...["-c", "user.name=test", "-c", "user.email=test@example.com"],
+				...["commit", "--quiet", "--allow-empty", "--message", "chore(release): 1.2.3"],
+			]);
+			for (const tag of tags) run("git", ["tag", tag]);
+			run("bash", ["-e", "-c", steps.find((step) => step.id === "released")?.run ?? "exit 1"]);
+			return readFileSync(output, "utf8").match(/^tag=(.*)$/m)?.[1];
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	}
+
+	it("takes a version tag on HEAD, and nothing else, for a release this run cut", () => {
+		expect(releasedTag([])).toBe("");
+		expect(releasedTag(["nightly", "v1.2.3-rc.1", "v1.2"])).toBe("");
+		expect(releasedTag(["nightly", "v1.2.3"])).toBe("v1.2.3");
 	});
 });
 
@@ -171,24 +283,38 @@ describe("deploy workflow", () => {
 	const raw = readFileSync(join(WORKFLOWS_DIR, "deploy.yml"), "utf8");
 	const jobs = (deploy.jobs ?? {}) as Record<
 		string,
-		{ if?: string; needs?: string | string[]; environment?: string; steps?: WorkflowStep[] }
+		{
+			name?: string;
+			if?: string;
+			needs?: string | string[];
+			environment?: string;
+			steps?: WorkflowStep[];
+		}
 	>;
 
-	it("deploys staging from the main branch", () => {
-		expect(deploy.on?.push?.branches).toContain("main");
+	it("starts from a dispatch that names its environment, never from a push or a tag", () => {
+		expect(Object.keys(deploy.on)).toEqual(["workflow_dispatch"]);
+		const choice = deploy.on.workflow_dispatch.inputs.environment;
+		expect(choice.required).toBe(true);
+		expect(choice.type).toBe("choice");
+		expect(choice.options).toEqual(["staging", "production"]);
 	});
 
-	it("reaches production only from a version tag or an explicit dispatch", () => {
-		expect(deploy.on?.push?.tags?.join(" ")).toMatch(/v/);
-		const choice = deploy.on?.workflow_dispatch?.inputs?.environment;
-		expect(choice?.type).toBe("choice");
-		expect(choice?.options).toEqual(["staging", "production"]);
+	it("runs one deploy per environment at a time, and cancels none mid-rollout", () => {
+		expect(deploy.concurrency).toEqual({
+			group: `deploy-${expression("inputs.environment")}`,
+			"cancel-in-progress": false,
+		});
 	});
 
-	it("never names an environment in YAML, deferring to the tested resolver", () => {
-		// The rule that keeps a branch called `production` out of production is a
-		// unit-tested function, not a YAML boolean nobody can exercise.
-		expect(raw).toContain("scripts/deploy-target.ts");
+	it("reads the environment's Worker name and probe from the tested resolver, not from YAML", () => {
+		const target = (jobs.guard?.steps ?? []).find((step) => step.id === "target");
+		expect(target?.env?.DEPLOY_ENV).toBe(expression("inputs.environment"));
+		expect(target?.run).toContain(
+			'pnpm exec tsx scripts/deploy-target.ts --environment "$DEPLOY_ENV" >> "$GITHUB_OUTPUT"',
+		);
+		// An input spliced into a shell line is a script injection.
+		expect(collectRunCommands(deploy).join("\n")).not.toContain("${{");
 	});
 
 	it("checks for deployment credentials before doing anything else", () => {
@@ -216,10 +342,11 @@ describe("deploy workflow", () => {
 		expect(jobs.deploy?.if).toContain("needs.guard.outputs.configured == 'true'");
 	});
 
-	it("deploys the environment the resolver chose, under that environment's protection rules", () => {
+	it("deploys the environment the dispatch named, under that environment's protection rules", () => {
 		expect(jobs.deploy?.needs).toContain("guard");
-		expect(jobs.deploy?.if).toContain("needs.guard.outputs.environment != ''");
-		expect(jobs.deploy?.environment).toContain("needs.guard.outputs.environment");
+		expect(jobs.deploy?.environment).toBe(expression("inputs.environment"));
+		// A skipped job shows a `needs` expression in its name unevaluated.
+		expect(jobs.deploy?.name).toBe(`Deploy ${expression("inputs.environment")}`);
 	});
 });
 
@@ -236,10 +363,10 @@ describe("deploy workflow rolls out gradually behind a readiness gate", () => {
 		expect(script).not.toMatch(/\b(?:cf|cloudflare|wrangler) deploy(?![a-z])/);
 	});
 
-	it("builds for the environment the resolver chose, and uploads that same build", () => {
+	it("builds for the environment the dispatch named, and uploads that same build", () => {
 		expect(script.match(/cf build/g)).toHaveLength(1);
 		expect(script).toContain('cf build --mode "$DEPLOY_ENV"');
-		expect(deploy.jobs?.deploy?.env?.DEPLOY_ENV).toContain("needs.guard.outputs.environment");
+		expect(deploy.jobs?.deploy?.env?.DEPLOY_ENV).toBe(expression("inputs.environment"));
 		for (const upload of script.match(/versions create[^\n]*/g) ?? []) {
 			expect(upload).toContain("--prebuilt");
 		}

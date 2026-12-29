@@ -24,7 +24,7 @@ This guide will help you get started.
 ├─────────────────────────────────────────────────────────────┤
 │  3. DEPLOY                                                  │
 │     merge to main      → CI deploys staging                 │
-│     push a v*.*.* tag  → CI deploys production              │
+│     a release is cut   → CI deploys production              │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -47,10 +47,21 @@ This guide will help you get started.
 # 3. Implement
 "Implement doc 003"
 
-# 4. Deploy — merge the PR; CI deploys staging from main.
-#    Tag a release when you want it in production.
-git tag v1.2.3 && git push origin v1.2.3
+# 4. Deploy — merge the PR. Once its checks pass on main, CI deploys staging.
+#    A `feat:` or `fix:` commit also cuts a release, which CI deploys to
+#    production once the environment's reviewer approves. Never push a tag.
 ```
+
+## Commits and Releases
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org). On every merge to `main`, semantic-release reads them to decide whether to cut a release, and tags it itself:
+
+| Commit type | Release |
+|-------------|---------|
+| `feat:` | minor |
+| `fix:`, `perf:`, `revert:`, `refactor:` | patch |
+| Any type with a `BREAKING CHANGE:` footer (a `!` after the type is not read) | major |
+| `docs:`, `chore:`, `ci:`, `style:`, `test:`, `build:` | none |
 
 ## Pull Requests
 
@@ -58,5 +69,5 @@ git tag v1.2.3 && git push origin v1.2.3
 2. Create a feature branch (`git checkout -b feature/my-feature`)
 3. Make your changes
 4. Test your changes locally
-5. Commit with a descriptive message
+5. Commit with a [Conventional Commits](#commits-and-releases) message
 6. Push and open a PR. Add a detailed description of your changes and attach a screenshot if you made UI changes.

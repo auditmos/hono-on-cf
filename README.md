@@ -32,7 +32,7 @@ Stack: [Hono](https://hono.dev), [Better Auth](https://www.better-auth.com/docs/
 
 ## Setup
 
-Requires Node 24 or later (`.nvmrc`) and pnpm.
+Requires Node 24 or later (`.node-version` pins the release CI runs) and pnpm.
 
 ```bash
 pnpm run setup
@@ -128,15 +128,15 @@ Uses [Vitest](https://vitest.dev) with workspace projects. Each package can also
 
 ## Deployment
 
-Deploys run in CI ([.github/workflows/deploy.yml](./.github/workflows/deploy.yml)), not from a laptop.
+Deploys run in CI ([.github/workflows/deploy.yml](./.github/workflows/deploy.yml)), not from a laptop. No push starts that workflow: [.github/workflows/release.yml](./.github/workflows/release.yml) does, once a merge to `main` has passed its checks.
 
-| Trigger | Deploys to |
+| What starts it | Deploys to |
 |---------|-----------|
-| Push to `main` | staging |
-| Push a `v*.*.*` tag | production |
-| Manual run (**Actions → Deploy → Run workflow**) | whichever you pick |
+| Every merge to `main` | staging, from `main` |
+| A merge that cuts a release | production, from the release's tag |
+| Manual run (**Actions → Deploy → Run workflow**) | whichever you pick, from the branch or tag you pick |
 
-A merge alone never reaches production — that rule lives in [scripts/deploy-target.ts](./scripts/deploy-target.ts) and is covered by tests.
+Commits follow [Conventional Commits](https://www.conventionalcommits.org), and semantic-release ([.releaserc.json](./.releaserc.json)) reads them to decide whether a merge is a release: a `feat:`, `fix:`, `perf:`, `revert:` or `refactor:` commit cuts one, a `docs:`, `chore:`, `build:` or `test:` commit does not. It tags the release itself, so nobody pushes a version tag by hand. A merge that cuts no release never reaches production, and one that does waits there for the reviewer the `production` environment requires.
 
 Each deploy uploads a version, sends 10% of traffic to it, then runs a readiness gate: it probes `GET /health/ready` — the endpoint that opens a real database connection, unlike `/health/live` — with the request pinned to the new version. Only a passing gate promotes it to 100%; a failing one halts the rollout and returns all traffic to the previous version.
 
@@ -145,7 +145,7 @@ Each deploy uploads a version, sends 10% of traffic to it, then runs a readiness
 Until it is configured the deploy job **skips with a notice and the workflow stays green** — a fresh clone is never handed a red build it did not ask for. To turn it on:
 
 1. Add repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
-2. Create GitHub environments `staging` and `production`, and give `production` a required reviewer.
+2. Create GitHub environments `staging` and `production`, and give `production` a required reviewer. Without one, every release goes to production the moment it is cut.
 3. Bind a custom domain in `apps/data-service/cloudflare.config.ts` — `pnpm run init-project` prompts for one. Without it there is nothing to probe, so the pipeline refuses to deploy rather than promote a version nobody is watching.
 4. Deploy each environment once from your machine: the pipeline shares traffic with the version already serving and rolls back to it, so it needs a first one. Fill in `.dev.vars.staging` and `.dev.vars.production`, then create the tables from the repository root:
 

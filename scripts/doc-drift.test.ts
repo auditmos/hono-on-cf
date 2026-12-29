@@ -230,20 +230,20 @@ describe("the check gates every pull request", () => {
 		expect(scripts["check:docs"]).toBeDefined();
 	});
 
-	it("runs in the reusable checks workflow", () => {
-		const workflow = execFileSync("cat", [".github/workflows/checks.yml"], {
+	it("runs in the CI workflow, which every pull request starts", () => {
+		const workflow = execFileSync("cat", [".github/workflows/ci.yml"], {
 			cwd: ROOT,
 			encoding: "utf8",
 		});
 		expect(workflow).toContain("pnpm run check:docs");
+		expect(workflow).toMatch(/^on:\n {2}pull_request:$/m);
 	});
 
-	it("reaches pull requests, because they invoke that workflow", () => {
-		const workflow = execFileSync("cat", [".github/workflows/pull-request.yml"], {
+	it("reaches a release too, because release.yml calls that workflow", () => {
+		const workflow = execFileSync("cat", [".github/workflows/release.yml"], {
 			cwd: ROOT,
 			encoding: "utf8",
 		});
-		expect(workflow).toContain("pull_request");
-		expect(workflow).toContain("./.github/workflows/checks.yml");
+		expect(workflow).toContain("uses: ./.github/workflows/ci.yml");
 	});
 });

@@ -71,7 +71,10 @@ gate on /health/ready
 cf workers deployments create              # new 100%, or previous 100% when the gate fails
 ```
 
-- Trigger→environment routing lives in `scripts/deploy-target.ts` so it can be unit-tested, not in workflow YAML
+- Only `workflow_dispatch` starts `deploy.yml`, and its `environment` input names the target. Never give it a `push` trigger: a deploy would no longer wait for the checks, and a tag pushed with `GITHUB_TOKEN`, as semantic-release's is, starts no workflow at all
+- `.github/workflows/release.yml` sends the dispatches after its `Release` step: staging from `main` on every run, production from the new tag only when the run cut a release. That is why it holds `actions: write`
+- The concurrency group is the environment, not the ref: one rollout per environment at a time, never cancelled midway
+- The Worker's name and readiness URL come from `scripts/deploy-target.ts`, which reads `cloudflare.config.ts`, so they are unit-tested and never restated in workflow YAML
 - Gate on the readiness probe, never liveness — liveness answers 200 from a Worker whose database is unreachable
 - Pin gate requests to the version under test with `Cloudflare-Workers-Version-Overrides`; at a 10% split an unpinned probe usually reaches the old version
 - A traffic split must add up to 100, so the canary names the previous version too. With no previous version the job stops before it uploads anything

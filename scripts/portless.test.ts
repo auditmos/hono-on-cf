@@ -42,7 +42,8 @@ describe("pnpm dev:portless", () => {
 	});
 
 	it("needs the Node version README.md names", () => {
-		expect(read("README.md")).toContain(`Node ${read(".nvmrc").trim()}`);
+		const [major] = read(".node-version").split(".");
+		expect(read("README.md")).toContain(`Node ${major} or later (\`.node-version\``);
 	});
 
 	it.each(readdirSync(join(ROOT, WORKFLOWS)))("is not used by the workflow %s", (workflow) => {

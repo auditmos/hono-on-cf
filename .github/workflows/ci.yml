@@ -1,20 +1,43 @@
-name: Checks
+name: CI
 
 on:
+  pull_request:
+  # Reachable via `gh workflow run ci.yml --ref <branch>`. A GITHUB_TOKEN-created
+  # pull request does get a `pull_request` run, but GitHub parks it in
+  # `action_required` until someone clicks approve. workflow_dispatch is an
+  # explicit exception to that gate, so the bot workflows use it to get the same
+  # checks executed without waiting on a human.
+  workflow_dispatch:
+  # release.yml calls this file, so a merge and a release pass one list of checks.
   workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # `github.workflow` is the caller's name when release.yml calls this file, so a
+  # release's checks never share a group with a CI run on the same ref.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A push to main is a release: its checks always finish.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # Future-proof: opt into Node 24 for JS actions before GH forces it (2026-06-02 default, 2026-09-16 hard cutoff)
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # `prepare` installs the git hooks in the runner too. They are a local safety net
+  # and must not fire on an automated push.
+  SKIP_SIMPLE_GIT_HOOKS: "1"
 
 jobs:
   checks:
-    name: Lint, types, test, docs, knip
+    name: Checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -22,11 +45,18 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version-file: .nvmrc
+          # An exact version, not `lts/*` — a moving alias silently changes the
+          # runtime under a green build. Bump deliberately.
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # pnpm skips its peer check when installing from a lockfile, so an unmet
+      # peer installs cleanly and only surfaces as a broken build.
+      - name: Peer dependencies
+        run: pnpm peers check
 
       - name: Lint
         run: pnpm run lint:ci
@@ -47,13 +77,15 @@ jobs:
   # expects the template's name or placeholder hosts passes above and fails here.
   # Skipped in the projects themselves, where the job above covers everything.
   new-project:
-    name: A new project passes its checks
+    name: New project
     if: github.repository == 'auditmos/hono-on-cf'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -61,7 +93,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version-file: .nvmrc
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
@@ -72,7 +104,7 @@ jobs:
 
       # Exits non-zero while no domain is bound.
       - name: Resolve its deploy target
-        run: pnpm exec tsx scripts/deploy-target.ts --event push --ref refs/heads/main
+        run: pnpm exec tsx scripts/deploy-target.ts --environment staging
 
       - name: Lint
         run: pnpm run lint:ci
