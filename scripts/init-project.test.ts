@@ -177,6 +177,7 @@ describe.runIf(isUnbound)("a run whose answers are piped, not typed", () => {
 			const { status, stdout, config } = run(input);
 			expect(stdout).toContain('Project "my-app" initialized');
 			expect(needsCustomDomain(config)).toBe(true);
+			expect(stdout).toContain("Bind a domain before the first deploy");
 			expect(status).toBe(0);
 		},
 		70_000,
@@ -230,24 +231,27 @@ describe.runIf(isUnbound)("a run whose answers are piped, not typed", () => {
 
 describe("the configuration the script produces is deployable", () => {
 	// Placeholder-free is not the same as valid. This bundles the wired config with
-	// the commands the deploy pipeline issues, so a substitution that broke the file
-	// fails here rather than on someone's first deploy.
+	// the command the deploy scripts run, so a substitution that broke the file fails
+	// here rather than on someone's first deploy.
 	it.each(["staging", "production"] as const)(
 		"dry-runs cleanly for %s once a domain is bound",
 		(environment) => {
 			const { dir } = projectWith(wireCustomDomain(shipped, "example.com"));
-			for (const args of [
-				["build", "--mode", environment],
-				["workers", "versions", "create", "--prebuilt", "--dry-run"],
-			]) {
-				execFileSync(join(dir, "node_modules/.bin/cf"), args, {
-					cwd: dir,
-					stdio: "pipe",
-					timeout: 60_000,
-					killSignal: "SIGKILL",
-					env: { ...process.env, CF_SEND_TELEMETRY: "false", CI: "1" },
-				});
-			}
+			const args = ["deploy", "--mode", environment, "--dry-run"];
+			execFileSync(join(dir, "node_modules/.bin/cf"), args, {
+				cwd: dir,
+				stdio: "pipe",
+				timeout: 60_000,
+				killSignal: "SIGKILL",
+				env: {
+					...process.env,
+					CF_SEND_TELEMETRY: "false",
+					CI: "1",
+					// Credentials nobody has: were `--dry-run` ever lost, nothing could be uploaded.
+					CLOUDFLARE_ACCOUNT_ID: "invalid",
+					CLOUDFLARE_API_TOKEN: "invalid",
+				},
+			});
 		},
 		180_000,
 	);

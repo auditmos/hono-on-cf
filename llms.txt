@@ -14,7 +14,7 @@
 - [Error Handling](.claude/rules/error-handling.md): The error contract across data-ops and data-service: classes, the one renderer, what is logged and redacted
 - [Deep Modules](.claude/rules/deep-modules.md): Module boundaries, where new files belong
 - [Atomic Imports](.claude/rules/atomic-imports.md): Add a symbol in the same edit as its first use
-- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md): Hostname separation, custom domains, SSL/TLS, CI deploys
+- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md): Hostname separation, custom domains, SSL/TLS, deploy scripts
 
 ### data-ops
 - [Database](.claude/rules/data-ops/database.md): Neon connection, Drizzle tables and queries, migrations

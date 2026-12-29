@@ -116,59 +116,50 @@ describe("root agent file depth", () => {
 	});
 });
 
-describe("deployment documentation describes the pipeline, not a local command", () => {
-	// doc-drift scans only agent-facing docs. The human-facing ones are where the
-	// superseded deploy path was written down, so they are checked here.
-	const DEPLOY_DOCS = [
-		"README.md",
-		"AGENTS.md",
-		"apps/data-service/AGENTS.md",
-		"apps/data-service/README.md",
-		".github/CONTRIBUTING.md",
-		".claude/rules/cloudflare-deployment.md",
-		".claude/rules/data-service/cloudflare-workers.md",
-	];
+describe("deployment documentation describes the deploy scripts", () => {
+	/** The text under a README heading, up to the next heading of any level. */
+	function readmeSection(heading: string): string {
+		const [, body = ""] = read("README.md").split(`\n### ${heading}\n`);
+		return body.split(/\n#{2,} /)[0] ?? "";
+	}
 
-	const SUPERSEDED = [
-		"deploy:staging:data-service",
-		"deploy:production:data-service",
-		"pnpm run deploy:staging",
-		"pnpm run deploy:production",
-		"pnpm deploy:staging",
-		"pnpm deploy:production",
-		"wrangler deploy --env",
-	];
+	/** Asserts that the text names each of these, in this order. */
+	function expectInOrder(content: string, fragments: string[]): void {
+		const positions = fragments.map((fragment) => content.indexOf(fragment));
+		expect(positions, `one of ${fragments.join(", ")} is missing`).not.toContain(-1);
+		expect(positions).toEqual([...positions].sort((a, b) => a - b));
+	}
 
-	it("names no superseded manual deploy command", () => {
-		for (const doc of DEPLOY_DOCS) {
-			const content = read(doc);
-			for (const command of SUPERSEDED) {
-				expect(content, `${doc} still documents "${command}"`).not.toContain(command);
-			}
-		}
-	});
+	it.each(["staging", "production"])(
+		"README takes a first deploy to %s from tables to secrets to a readiness check",
+		(environment) => {
+			expectInOrder(readmeSection("First deploy"), [
+				`pnpm run db:migrate:${environment}`,
+				"cf auth login",
+				`pnpm run deploy:${environment}:data-service --secrets-file .dev.vars.${environment}`,
+				"GET /health/ready",
+			]);
+		},
+	);
 
-	it("shows `cf deploy` only as the first deploy, which brings the secrets", () => {
-		for (const doc of DEPLOY_DOCS) {
-			for (const command of read(doc).match(/cf deploy --mode[^\n`]*/g) ?? []) {
-				expect(command, doc).toContain("--secrets-file");
-			}
-		}
-	});
+	it.each(["staging", "production"])(
+		"README takes a later deploy to %s from migrations to a readiness check, without the file",
+		(environment) => {
+			const later = readmeSection("Later deploys");
+			expectInOrder(later, [
+				`pnpm run db:migrate:${environment}`,
+				`pnpm run deploy:${environment}:data-service\n`,
+				"GET /health/ready",
+			]);
+			expect(later).not.toMatch(/deploy:\S+ --secrets-file/);
+		},
+	);
 
-	it("no package still offers the superseded deploy scripts", () => {
-		// Documentation and support have to be the same path. Leaving the scripts
-		// behind leaves a replace-in-place deploy that skips the readiness gate.
-		for (const manifest of ["package.json", "apps/data-service/package.json"]) {
-			const scripts = Object.keys(JSON.parse(read(manifest)).scripts ?? {});
-			expect(scripts.filter((name) => name.startsWith("deploy:"))).toEqual([]);
-		}
-	});
-
-	it("points the reader at the pipeline instead", () => {
-		const readme = read("README.md");
-		expect(readme).toContain(".github/workflows/deploy.yml");
-		expect(readme).toMatch(/CLOUDFLARE_API_TOKEN/);
-		expect(readme).toMatch(/readiness/i);
-	});
+	it.each(["AGENTS.md", "apps/data-service/AGENTS.md", ".claude/rules/cloudflare-deployment.md"])(
+		"%s names the scripts for both environments",
+		(doc) => {
+			expect(read(doc)).toMatch(/\bdeploy:staging\b/);
+			expect(read(doc)).toMatch(/\bdeploy:production\b/);
+		},
+	);
 });

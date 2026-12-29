@@ -13,7 +13,7 @@ Modular API template on Cloudflare Workers.
    - binds `api-staging.<domain>` and `api.<domain>` as **custom domains** (which create their own DNS records and certificates, unlike route patterns) and points `ALLOWED_ORIGINS` at the same domain
    - creates each environment's secrets file, `apps/data-service/.dev.vars{,.staging,.production}`, and `apps/data-service/.env`, from the `.example` beside it
 
-   Idempotent — re-runnable, never overwrites filled-in files. Leave the domain blank to decide later; deploys stay blocked until one is bound. The script's "Next steps" output lists every field that still needs a value.
+   Idempotent — re-runnable, never overwrites filled-in files. Leave the domain blank to decide later, but bind one before the [first deploy](#first-deploy). The script's "Next steps" output lists every field that still needs a value.
 4. Provision a Neon database and fill in the `.dev.vars*` files created above, one per environment: `DATABASE_HOST/USERNAME/PASSWORD`, `BETTER_AUTH_SECRET` (`openssl rand -base64 32`) and `BETTER_AUTH_URL`. `DATABASE_HOST` is more than the host: it includes the database name and SSL mode, as in `ep-xxx.region.aws.neon.tech/neondb?sslmode=require`.
 5. Run `pnpm run setup && pnpm run db:generate:dev && pnpm run db:migrate:dev`.
 6. Start dev: `pnpm run dev:data-service` (port 8788), or `pnpm dev:portless` for a [named URL](#named-local-urls).
@@ -82,12 +82,12 @@ One file per environment, in `apps/data-service/`. The Worker and the `db:*` scr
 | File | Used by |
 |------|---------|
 | `.dev.vars` | `pnpm run dev:data-service`, `db:*:dev` |
-| `.dev.vars.staging` | staging's [first deploy](#enabling-deploys), `db:*:staging` |
-| `.dev.vars.production` | production's [first deploy](#enabling-deploys), `db:*:production` |
+| `.dev.vars.staging` | staging's [first deploy](#first-deploy), `db:*:staging` |
+| `.dev.vars.production` | production's [first deploy](#first-deploy), `db:*:production` |
 
 Each file lists every secret, because they are never merged. The dev server and every build name the secrets left empty and the keys `cloudflare.config.ts` does not declare. A deployed Worker refuses to start while a secret is empty.
 
-`apps/data-service/.env` is separate and optional: it holds credentials for the `cf` CLI, never the Worker's secrets. See [Enabling deploys](#enabling-deploys).
+`apps/data-service/.env` is separate and optional: it holds credentials for the `cf` CLI, never the Worker's secrets. See [First deploy](#first-deploy).
 
 ## Authentication
 
@@ -128,47 +128,64 @@ Uses [Vitest](https://vitest.dev) with workspace projects. Each package can also
 
 ## Deployment
 
-Deploys run in CI ([.github/workflows/deploy.yml](./.github/workflows/deploy.yml)), not from a laptop. No push starts that workflow: [.github/workflows/release.yml](./.github/workflows/release.yml) does, once a merge to `main` has passed its checks. In the template's own repository it starts none.
+You deploy from your machine, from the repository root:
 
-| What starts it | Deploys to |
-|---------|-----------|
-| Every merge to `main` | staging, from `main` |
-| A merge that cuts a release | production, from the release's tag |
-| Manual run (**Actions → Deploy → Run workflow**) | whichever you pick, from the branch or tag you pick |
+```bash
+pnpm run deploy:staging:data-service
+pnpm run deploy:production:data-service
+```
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org), and semantic-release ([.releaserc.json](./.releaserc.json)) reads them to decide whether a merge is a release: a `feat:`, `fix:`, `perf:`, `revert:` or `refactor:` commit cuts one, a `docs:`, `chore:`, `build:` or `test:` commit does not. It tags the release itself, so nobody pushes a version tag by hand. A merge that cuts no release never reaches production, and one that does waits there for the reviewer the `production` environment requires.
+Each script builds the Worker for its environment and runs Cloudflare's `cf deploy`, which moves all traffic to the new version at once. Nothing checks that version or goes back to the previous one for you, so deploy to staging first and check [each deploy](#later-deploys) yourself. No push, merge or release deploys anything.
 
-Each deploy uploads a version, sends 10% of traffic to it, then runs a readiness gate: it probes `GET /health/ready` — the endpoint that opens a real database connection, unlike `/health/live` — with the request pinned to the new version. Only a passing gate promotes it to 100%; a failing one halts the rollout and returns all traffic to the previous version.
+### First deploy
 
-### Enabling deploys
-
-Until it is configured the deploy job **skips with a notice and the workflow stays green** — a fresh clone is never handed a red build it did not ask for. To turn it on:
-
-1. Add repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
-2. Create GitHub environments `staging` and `production`, and give `production` a required reviewer. Without one, every release goes to production the moment it is cut.
-3. Bind a custom domain in `apps/data-service/cloudflare.config.ts` — `pnpm run init-project` prompts for one. Without it there is nothing to probe, so the pipeline refuses to deploy rather than promote a version nobody is watching.
-4. Deploy each environment once from your machine: the pipeline shares traffic with the version already serving and rolls back to it, so it needs a first one. Fill in `.dev.vars.staging` and `.dev.vars.production`, then create the tables from the repository root:
+1. Bind a custom domain in `apps/data-service/cloudflare.config.ts`: `pnpm run init-project` prompts for one. The deploy creates its DNS record and certificate. Set `ALLOWED_ORIGINS` there too if `init-project` did not: until then it holds a placeholder, and browsers on your own domain are refused.
+2. Fill in `.dev.vars.staging` and `.dev.vars.production` in `apps/data-service/` ([Secrets files](#secrets-files)).
+3. Create the tables, and commit the generated migrations:
 
    ```bash
    pnpm run db:generate:staging && pnpm run db:migrate:staging
    pnpm run db:generate:production && pnpm run db:migrate:production
    ```
 
-   Then deploy from `apps/data-service`:
+4. Sign in to Cloudflare:
 
    ```bash
-   pnpm exec cf auth login
-   pnpm exec cf deploy --mode staging --secrets-file .dev.vars.staging
-   pnpm exec cf deploy --mode production --secrets-file .dev.vars.production
+   pnpm --filter data-service exec cf auth login
    ```
 
    Instead of signing in, you can set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in `apps/data-service/.env`. A token there takes precedence over the login. `cf` does not read a `.env` in the repository root.
+5. Deploy with the environment's secrets file. Its path is relative to `apps/data-service/`:
 
-   Stop if the build warns about a secret left empty: the deploy uploads it anyway, and that Worker answers every request with an error. Then check that `GET /health/ready` answers `"database":"connected"`. A new custom domain can take a few minutes to get its certificate, so an HTTPS error right after the first deploy usually clears by itself.
+   ```bash
+   pnpm run deploy:staging:data-service --secrets-file .dev.vars.staging
+   pnpm run deploy:production:data-service --secrets-file .dev.vars.production
+   ```
 
-   Never run it for an environment that is already live: `cf deploy` moves all traffic at once, without the canary and the readiness gate.
+   If the build warned about a secret left empty, the deploy uploaded it anyway, and that Worker answers every request with an error: fill it in and deploy again.
+6. Check that `GET /health/ready` answers `"database":"connected"`. A new custom domain can take a few minutes to get its certificate, so an HTTPS error right after the first deploy usually clears by itself.
 
-No code change is needed at any point.
+### Later deploys
+
+The Worker keeps its secrets, so leave out `--secrets-file`. For staging:
+
+```bash
+pnpm run db:generate:staging && pnpm run db:migrate:staging   # only when the schema changed
+pnpm run deploy:staging:data-service
+```
+
+Then production, once staging works:
+
+```bash
+pnpm run db:generate:production && pnpm run db:migrate:production   # only when the schema changed
+pnpm run deploy:production:data-service
+```
+
+After each deploy, check that `GET /health/ready` answers `"database":"connected"`. It opens a real database connection, unlike `/health/live`. If it does not, check out the last commit that worked and deploy that.
+
+### Releases
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org), and semantic-release ([.releaserc.json](./.releaserc.json)) reads them on every merge to `main` to decide whether it is a release: a `feat:`, `fix:`, `perf:`, `revert:` or `refactor:` commit cuts one, a `docs:`, `chore:`, `build:` or `test:` commit does not. It tags the release itself, so nobody pushes a version tag by hand. A release is a tag and a changelog entry; it deploys nothing.
 
 ### Changing a secret
 
@@ -180,7 +197,7 @@ pnpm exec cf workers secrets update DATABASE_PASSWORD --worker <project>-ds-stag
 
 Change a `DATABASE_*` value in `.dev.vars.<env>` too, because the `db:*` scripts read it there.
 
-Give a new secret to every deployed Worker before you merge the code that declares it: the pipeline's upload fails while one is missing.
+Give a new secret to every deployed Worker before you deploy the code that declares it: the deploy fails while one is missing.
 
 ## Package Docs
 

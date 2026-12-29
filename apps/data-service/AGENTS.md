@@ -73,7 +73,14 @@ pnpm run dev                # local dev server (port 8788, or PORT when set)
 
 The port is `server.port` in `vite.config.mts`; a taken one fails the start. Never pass `--port` in the script: it would win over the `PORT` that portless (`pnpm dev:portless` in the root) hands over.
 
-Deployment is CI-only — see the Deployment section of the root `AGENTS.md`. This package intentionally has no `deploy` script: a local `cf deploy` replaces the running Worker in place, skipping the versioned upload, the canary and the readiness gate the pipeline is built around.
+## Deploy
+
+```bash
+pnpm run deploy:staging     # cf deploy --mode staging
+pnpm run deploy:production  # cf deploy --mode production
+```
+
+Only in a project made from this template: see the root `AGENTS.md`, which also has the order of a deploy. Both build first and replace the running Worker at once.
 
 ## Testing
 
@@ -98,9 +105,9 @@ Split by sensitivity, not by convenience.
 - `DATABASE_HOST`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`
 - `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` - Better Auth config. Under `pnpm dev:portless` the `dev` config declares `BETTER_AUTH_URL` as text instead, with the URL from `PORTLESS_URL`
 
-`cloudflare.config.ts` names each of them with `bindings.secret()`, never a value. An upload fails while one is not set on the Worker, so a forgotten secret stops the rollout instead of surfacing as a 500. An empty one uploads, so `src/index.ts` refuses to start on it outside `dev`; locally the dev server only warns.
+`cloudflare.config.ts` names each of them with `bindings.secret()`, never a value. An upload fails while one is not set on the Worker, so a forgotten secret stops the deploy instead of surfacing as a 500. An empty one uploads, so `src/index.ts` refuses to start on it outside `dev`; locally the dev server only warns.
 
-An environment's first deploy uploads them from `.dev.vars.<env>` with `--secrets-file`; after that, change one with `pnpm exec cf workers secrets update <NAME> --worker <worker> --type secret_text`. Both are in the root `README.md`, under Enabling deploys and Changing a secret. Give a new secret to every deployed Worker before merging the code that declares it.
+An environment's first deploy uploads them from `.dev.vars.<env>` with `--secrets-file`; after that, change one with `pnpm exec cf workers secrets update <NAME> --worker <worker> --type secret_text`. Both are in the root `README.md`, under First deploy and Changing a secret. Give a new secret to every deployed Worker before deploying the code that declares it.
 
 The error log redacts the values of `SECRET_ENV_KEYS` (`packages/data-ops/src/errors.ts`), which must equal the keys of every `.dev.vars*.example`: a new secret goes there and in `cloudflare.config.ts`, or `scripts/worker-config.test.ts` or `src/hono/middleware/error-handler.test.ts` fails.
 

@@ -230,9 +230,8 @@ function stepRename(name: string): void {
 
 /**
  * Prompts for the domain the deployed API answers on, and binds it. Left
- * unanswered, the Worker keeps its placeholders — and the deploy pipeline
- * refuses to promote an environment it cannot probe, rather than silently
- * serving production from a platform subdomain.
+ * unanswered, the Worker keeps its placeholders, and nothing refuses to deploy
+ * them, so the message says to bind one first.
  */
 async function stepCustomDomain(): Promise<void> {
 	console.log("\n[2/5] Bind a custom domain");
@@ -251,7 +250,7 @@ async function stepCustomDomain(): Promise<void> {
 	const domain = await prompt("      Custom domain (e.g. example.com), blank to skip: ");
 	if (domain === "") {
 		console.log("      · skipped — staging and production keep their placeholder hosts");
-		console.log("        Deploys stay blocked until a domain is bound; re-run to set one.");
+		console.log("        Bind a domain before the first deploy; re-run to set one.");
 		return;
 	}
 	if (!isValidDomain(domain)) {

@@ -59,4 +59,4 @@ pnpm run cf-typegen
 
 ### Secrets on deployed Workers
 
-The [first deploy](../../README.md#enabling-deploys) uploads them from a file; after that, [change them one at a time](../../README.md#changing-a-secret).
+The [first deploy](../../README.md#first-deploy) uploads them from a file; after that, [change them one at a time](../../README.md#changing-a-secret).
