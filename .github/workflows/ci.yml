@@ -102,6 +102,10 @@ jobs:
       - name: Initialize the project
         run: printf 'my-app\nexample.com\n' | pnpm run init-project
 
+      # The checks of the job above, all of them and in its order. A test compares the two.
+      - name: Peer dependencies
+        run: pnpm peers check
+
       - name: Lint
         run: pnpm run lint:ci
 
@@ -110,3 +114,9 @@ jobs:
 
       - name: Test
         run: pnpm run test
+
+      - name: Documentation truth
+        run: pnpm run check:docs
+
+      - name: Knip
+        run: pnpm run knip

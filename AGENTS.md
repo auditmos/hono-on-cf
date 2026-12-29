@@ -55,13 +55,14 @@ After completing changes, run manually:
 
 All four run on every pull request, along with `pnpm run lint:ci` (which fails on a Biome warning too, a `biome-ignore` that suppresses nothing among them) and a peer-dependency check, so documentation drift blocks a merge the same way a failing test does. The Worker's types are gitignored, in `apps/data-service/.cloudflare/types`: `pnpm install` generates them, and `pnpm run types` regenerates them before it checks them.
 
+- `biome-ignore-all` and `biome-ignore-start` / `biome-ignore-end` are forbidden, and `pnpm run test` fails on a comment that uses one: Biome never reports that such a suppression is unused, so it can outlive its reason and silence a rule for code added later. Use the one-line `biome-ignore`, which `lint:ci` checks
 - Max 500 lines per source file — split if exceeding
 - Biome config: `biome.json` (root), plugins: `.biome-plugins/*.grit`
 - Node is pinned in `.node-version`, an exact release that every workflow reads. Bump it on purpose, in a commit of its own
 
 ## Commits and releases
 
-A pull request runs `.github/workflows/ci.yml`: the peer-dependency check, lint, types, tests, the documentation check and knip, plus, in the template's own repository, lint and tests on a freshly initialised project. The two bots that open pull requests start the same workflow on their branch.
+A pull request runs `.github/workflows/ci.yml`: the peer-dependency check, lint, types, tests, the documentation check and knip, plus, in the template's own repository, the job `New project`: the same checks, in the same order, on a freshly initialised project (a test fails when that job lacks one). The two bots that open pull requests start the same workflow on their branch.
 
 Commits follow Conventional Commits. A push to `main` runs `.github/workflows/release.yml`: the same checks, then semantic-release (`.releaserc.json`), which cuts a release for a `feat:`, `fix:`, `perf:`, `revert:` or `refactor:` commit and none for `docs:`, `chore:`, `build:` or `test:`. It deploys nothing. Never push a version tag by hand: semantic-release creates it. The git hooks run `lint:ci` before a commit and `types` and `knip` before a push.
 
