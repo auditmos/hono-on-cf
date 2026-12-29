@@ -25,7 +25,7 @@ paths:
 - `apps/data-service/.env` holds only the optional `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for `cf`, which reads the `.env` of the folder it runs in. One in the repository root does nothing
 - The staging and production examples hold no value: a placeholder there would be deployed
 - Three guards name a problem, never a value: `vite.config.mts` warns about an empty secret and an undeclared key in dev and in a build, `src/index.ts` keeps a deployed Worker from starting on an empty secret (Better Auth would sign with its published default), and `scripts/secret-files.test.ts` checks what git and agents may read
-- First deploy: `cf deploy --mode <env> --secrets-file .dev.vars.<env>`. It fails when a declared secret is missing from the file, but uploads an empty one as an empty string. It also uploads undeclared keys, expands `$NAME` inside values (write `\$`) and lets shell variables override the file
+- First deploy: `cf deploy --mode <env> --secrets-file .dev.vars.<env>`. It fails when a declared secret is missing from the file, but uploads an empty one as an empty string. It also uploads undeclared keys, expands `$NAME` inside values (write `\$`) and lets shell variables override the file. `cf deploy --help` (1.4.0) says "Only declared file keys are uploaded"; for `cf deploy` that is wrong, so don't correct this rule to match it
 - After that: `cf workers secrets update <NAME> --worker <worker> --type secret_text`, the value typed at the prompt or on standard input, never as `--text`. It is live at once
 - A new secret goes to every deployed Worker before the code that declares it is deployed, or that deploy fails
 

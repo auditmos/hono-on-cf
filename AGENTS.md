@@ -51,9 +51,9 @@ After completing changes, run manually:
 1. `pnpm run types` — type-check all packages
 2. `pnpm run test` — run all tests
 3. `pnpm run check:docs` — fail if any doc names a directory, file, endpoint, script, scoped package or link that does not exist
-4. `pnpm run knip` — fail on unused files, exports and dependencies; also runs before every push
+4. `pnpm run knip` — fail on unused files, exports and dependencies, and on a configuration hint (a `knip.json` entry that nothing needs); also runs before every push
 
-All four run on every pull request, along with `pnpm run lint:ci` and a peer-dependency check, so documentation drift blocks a merge the same way a failing test does. The Worker's types are gitignored, in `apps/data-service/.cloudflare/types`: `pnpm install` generates them, and `pnpm run types` regenerates them before it checks them.
+All four run on every pull request, along with `pnpm run lint:ci` (which fails on a Biome warning too, a `biome-ignore` that suppresses nothing among them) and a peer-dependency check, so documentation drift blocks a merge the same way a failing test does. The Worker's types are gitignored, in `apps/data-service/.cloudflare/types`: `pnpm install` generates them, and `pnpm run types` regenerates them before it checks them.
 
 - Max 500 lines per source file — split if exceeding
 - Biome config: `biome.json` (root), plugins: `.biome-plugins/*.grit`
