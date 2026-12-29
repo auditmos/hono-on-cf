@@ -8,3 +8,8 @@ allowBuilds:
   sharp: false
   simple-git-hooks: true
   workerd: true
+
+overrides:
+  # drizzle-kit still lists this deprecated package, which pins esbuild ~0.18.20
+  # (GHSA-67mh-4wv8-2f99). Remove once drizzle-kit drops @esbuild-kit/esm-loader.
+  "@esbuild-kit/core-utils>esbuild": ^0.25.10
