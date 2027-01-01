@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { App } from "../app";
+import { burstUntilThrottled } from "../rate-limit-burst";
 
 // Uptime monitors poll from pools of checkpoints that share a handful of egress
 // addresses, so an entire provider can arrive as one client address. Two
@@ -27,11 +28,9 @@ describe("readiness probe", () => {
 	it("is still capped — raised for monitoring, not opened up", async () => {
 		const floodingCaller = "198.51.100.11";
 
-		for (let i = 0; i < HEALTH_LIMIT; i++) {
-			await readiness(floodingCaller);
-		}
+		const res = await burstUntilThrottled(() => readiness(floodingCaller), HEALTH_LIMIT);
 
-		expect((await readiness(floodingCaller)).status).toBe(429);
+		expect(res.status).toBe(429);
 	});
 
 	it("reports the service its configuration names", async () => {

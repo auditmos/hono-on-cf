@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { App } from "./app";
+import { burstUntilThrottled } from "./rate-limit-burst";
 
 // cloudflare.config.ts, dev environment: RATE_LIMIT_AUTH is 20 requests per 60s.
 const AUTH_LIMIT = 20;
@@ -23,11 +24,7 @@ describe("App middleware wiring", () => {
 	it("rate limits /api/auth/* once the configured limit is exceeded", async () => {
 		const ip = "198.51.100.1";
 
-		for (let i = 0; i < AUTH_LIMIT; i++) {
-			expect((await signIn(ip)).status).not.toBe(429);
-		}
-
-		const res = await signIn(ip);
+		const res = await burstUntilThrottled(() => signIn(ip), AUTH_LIMIT);
 
 		expect(res.status).toBe(429);
 		expect(res.headers.get("Retry-After")).toBe("60");
