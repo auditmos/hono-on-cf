@@ -36,6 +36,8 @@
 		"deps:major:update": "taze -r major -w",
 		"deps:report": "tsx scripts/deps-report.ts",
 		"test": "vitest run",
+		"test:packages": "vitest run --project @repo/data-ops --project data-service",
+		"test:tooling": "vitest run --project \"!@repo/data-ops\" --project \"!data-service\"",
 		"test:watch": "vitest",
 		"test:coverage": "vitest run --coverage",
 		"release": "semantic-release",

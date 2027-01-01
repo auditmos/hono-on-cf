@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { requestId } from "hono/request-id";
+import { burstUntilThrottled } from "../rate-limit-burst";
 import { onErrorHandler } from "./error-handler";
 import { rateLimiter } from "./rate-limiter";
 
@@ -18,8 +19,8 @@ const makeApp = () => {
 	return app;
 };
 
-const req = (app: Hono<{ Bindings: Env }>, ip: string) =>
-	app.request("/test", { headers: { "cf-connecting-ip": ip } }, env);
+const req = (app: Hono<{ Bindings: Env }>, ip: string, headers: Record<string, string> = {}) =>
+	app.request("/test", { headers: { "cf-connecting-ip": ip, ...headers } }, env);
 
 describe("rateLimiter", () => {
 	it("executes inside the Workers runtime, not Node", () => {
@@ -33,16 +34,11 @@ describe("rateLimiter", () => {
 		const app = makeApp();
 		const ip = "203.0.113.1";
 
-		for (let i = 0; i < AUTH_LIMIT; i++) {
-			const allowed = await req(app, ip);
-			expect(allowed.status).toBe(200);
-		}
-
-		const res = await app.request(
-			"/test",
-			{ headers: { "cf-connecting-ip": ip, "x-request-id": "req-429" } },
-			env,
-		);
+		const res = await burstUntilThrottled(async () => {
+			const answer = await req(app, ip, { "x-request-id": "req-429" });
+			expect([200, 429]).toContain(answer.status);
+			return answer;
+		}, AUTH_LIMIT);
 
 		expect(res.status).toBe(429);
 		expect(res.headers.get("Retry-After")).toBe("60");
@@ -74,21 +70,21 @@ describe("rateLimiter", () => {
 		const app = makeApp();
 		const production: Env = { ...env, CLOUDFLARE_ENV: "production" };
 
-		for (let i = 0; i < AUTH_LIMIT; i++) {
-			expect((await app.request("/test", {}, production)).status).toBe(200);
-		}
+		const res = await burstUntilThrottled(async () => {
+			const answer = await app.request("/test", {}, production);
+			expect([200, 429]).toContain(answer.status);
+			return answer;
+		}, AUTH_LIMIT);
 
-		expect((await app.request("/test", {}, production)).status).toBe(429);
+		expect(res.status).toBe(429);
 	});
 
 	it("meters each client address independently", async () => {
 		const app = makeApp();
 		const exhausted = "203.0.113.2";
 
-		for (let i = 0; i <= AUTH_LIMIT; i++) {
-			await req(app, exhausted);
-		}
-		expect((await req(app, exhausted)).status).toBe(429);
+		const res = await burstUntilThrottled(() => req(app, exhausted), AUTH_LIMIT);
+		expect(res.status).toBe(429);
 
 		expect((await req(app, "203.0.113.3")).status).toBe(200);
 	});
@@ -98,11 +94,13 @@ describe("rateLimiter", () => {
 		const forwarded = (ip: string) =>
 			app.request("/test", { headers: { "x-forwarded-for": ip } }, env);
 
-		for (let i = 0; i < AUTH_LIMIT; i++) {
-			expect((await forwarded("203.0.113.4")).status).toBe(200);
-		}
+		const res = await burstUntilThrottled(async () => {
+			const answer = await forwarded("203.0.113.4");
+			expect([200, 429]).toContain(answer.status);
+			return answer;
+		}, AUTH_LIMIT);
 
-		expect((await forwarded("203.0.113.4")).status).toBe(429);
+		expect(res.status).toBe(429);
 		expect((await forwarded("203.0.113.5")).status).toBe(200);
 	});
 
@@ -110,10 +108,7 @@ describe("rateLimiter", () => {
 		const app = makeApp();
 		const ip = "203.0.113.6";
 
-		for (let i = 0; i <= AUTH_LIMIT; i++) {
-			await req(app, ip);
-		}
-		const res = await req(app, ip);
+		const res = await burstUntilThrottled(() => req(app, ip), AUTH_LIMIT);
 
 		expect(res.status).toBe(429);
 		expect(res.headers.get("Retry-After")).toBe("60");
@@ -129,14 +124,9 @@ describe("rateLimiter", () => {
 		try {
 			const app = makeApp();
 			const ip = "203.0.113.7";
-			for (let i = 0; i < AUTH_LIMIT; i++) {
-				await req(app, ip);
-			}
-
-			const res = await app.request(
-				"/test",
-				{ headers: { "cf-connecting-ip": ip, "x-request-id": "req-429-quiet" } },
-				env,
+			const res = await burstUntilThrottled(
+				() => req(app, ip, { "x-request-id": "req-429-quiet" }),
+				AUTH_LIMIT,
 			);
 
 			expect(res.status).toBe(429);

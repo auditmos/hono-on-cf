@@ -29,10 +29,46 @@ env:
   SKIP_SIMPLE_GIT_HOOKS: "1"
 
 jobs:
-  checks:
-    name: Checks
+  # After a merge only: did CI already pass on exactly these files? Then the two jobs below are
+  # skipped. Every doubt, and a failure of this job, leaves the output empty: full checks.
+  # How it decides: docs/decisions/ci-speed.md.
+  plan:
+    name: Plan
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: read # find the pull request's run
+      contents: read
+      pull-requests: read # find the pull request
+    outputs:
+      checked_run: ${{ steps.find.outputs.checked_run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Look for a passed run of the same tree
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/checked-tree.mts find
+
+  # Two halves of about the same length, as measured on the runner. `tooling` is every Vitest
+  # project that `packages` does not name, so a new project cannot fall out of both.
+  suite:
+    name: Suite (${{ matrix.part }})
+    needs: plan
+    if: ${{ !cancelled() && !needs.plan.outputs.checked_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [packages, tooling]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -56,31 +92,41 @@ jobs:
       # pnpm skips its peer check when installing from a lockfile, so an unmet
       # peer installs cleanly and only surfaces as a broken build.
       - name: Peer dependencies
+        if: matrix.part == 'tooling'
         run: pnpm peers check
 
       - name: Lint
+        if: matrix.part == 'tooling'
         run: pnpm run lint:ci
 
       - name: Type check
+        if: matrix.part == 'tooling'
         run: pnpm run types
 
       - name: Test
-        run: pnpm run test
+        run: pnpm run test:${{ matrix.part }}
 
       - name: Documentation truth
+        if: matrix.part == 'tooling'
         run: pnpm run check:docs
 
       - name: Knip
+        if: matrix.part == 'tooling'
         run: pnpm run knip
 
   # What the template hands out: a project whose own checks pass. A test that
   # expects the template's name or placeholder hosts passes above and fails here.
   # Skipped in the projects themselves, where the job above covers everything.
   new-project:
-    name: New project
-    if: github.repository == 'auditmos/hono-on-cf'
+    name: New project (${{ matrix.part }})
+    needs: plan
+    if: ${{ !cancelled() && !needs.plan.outputs.checked_run && github.repository == 'auditmos/hono-on-cf' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [packages, tooling]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -104,19 +150,63 @@ jobs:
 
       # The checks of the job above, all of them and in its order. A test compares the two.
       - name: Peer dependencies
+        if: matrix.part == 'tooling'
         run: pnpm peers check
 
       - name: Lint
+        if: matrix.part == 'tooling'
         run: pnpm run lint:ci
 
       - name: Type check
+        if: matrix.part == 'tooling'
         run: pnpm run types
 
       - name: Test
-        run: pnpm run test
+        run: pnpm run test:${{ matrix.part }}
 
       - name: Documentation truth
+        if: matrix.part == 'tooling'
         run: pnpm run check:docs
 
       - name: Knip
+        if: matrix.part == 'tooling'
         run: pnpm run knip
+
+  # The one result to require before a merge. It runs even when a job above failed or was skipped,
+  # because GitHub counts a skipped required check as passed.
+  checks:
+    name: Checks
+    needs: [plan, suite, new-project]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Every job did what it had to
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          IS_TEMPLATE: ${{ github.repository == 'auditmos/hono-on-cf' }}
+        run: node scripts/checked-tree.mts verdict
+
+      # What the job `plan` looks for after the merge. On a pull request the checkout is the
+      # merge with main, so this is the tree that was tested, not the branch's own.
+      - name: Name the tree that passed
+        id: tree
+        if: github.event_name == 'pull_request'
+        run: |
+          name="$(node scripts/checked-tree.mts name)"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "$name" > "$RUNNER_TEMP/checks-passed.txt"
+
+      - name: Record it
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.tree.outputs.name }}
+          path: ${{ runner.temp }}/checks-passed.txt
+          retention-days: 14
+          overwrite: true

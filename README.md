@@ -122,6 +122,8 @@ A session expires after 400 days without use; using it renews it, at most once a
 pnpm run test              # run all tests
 pnpm run test:watch        # watch mode
 pnpm run test:coverage     # with coverage report
+pnpm run test:packages     # one half of CI: the two packages
+pnpm run test:tooling      # the other half: everything else
 ```
 
 Uses [Vitest](https://vitest.dev) with workspace projects. Each package can also run tests independently via `pnpm --filter <package> test`.

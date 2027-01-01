@@ -92,6 +92,8 @@ pnpm run test               # vitest run, inside workerd
 
 This suite runs in the Workers runtime (`vitest.config.mts` wires `cloudflareTest()` from `@cloudflare/vitest-plugin`), not Node. Bindings are the real ones from the `dev` configuration in `cloudflare.config.ts` (Vitest evaluates it as mode `test`) — `import { env } from "cloudflare:workers"` and use them directly rather than stubbing. Rate-limit assertions therefore track whatever `bindings.rateLimit()` says there, so changing a limit there changes what the tests enforce.
 
+The local limiter counts from zero again at every full minute, so a test that sends exactly `limit + 1` requests fails when it crosses one. Reach a 429 with `burstUntilThrottled` (`src/hono/rate-limit-burst.ts`).
+
 Everything runs locally: no credentials, no network, no container runtime. `.dev.vars` is loaded when present but nothing in the suite depends on it.
 
 ## Env vars
