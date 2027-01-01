@@ -1,5 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 
@@ -67,9 +70,8 @@ describe("CI workflow", () => {
 		expect(ci.concurrency["cancel-in-progress"]).toBe(expression("github.event_name != 'push'"));
 	});
 
-	it("runs every check in the job `checks`, in one order", () => {
-		expect(ci.jobs.checks.name).toBe("Checks");
-		expect((ci.jobs.checks.steps as WorkflowStep[]).map((step) => step.name)).toEqual([
+	it("runs every check in the job `suite`, in one order", () => {
+		expect((ci.jobs.suite.steps as WorkflowStep[]).map((step) => step.name)).toEqual([
 			"Checkout",
 			"Setup pnpm",
 			"Setup Node.js",
@@ -81,35 +83,123 @@ describe("CI workflow", () => {
 			"Documentation truth",
 			"Knip",
 		]);
-		expect(collectRunCommands({ jobs: { checks: ci.jobs.checks } })).toEqual([
+		expect(collectRunCommands({ jobs: { suite: ci.jobs.suite } })).toEqual([
 			"pnpm install --frozen-lockfile",
 			"pnpm peers check",
 			"pnpm run lint:ci",
 			"pnpm run types",
-			"pnpm run test",
+			`pnpm run test:${expression("matrix.part")}`,
 			"pnpm run check:docs",
 			"pnpm run knip",
 		]);
 	});
 
+	it.each(["suite", "new-project"])(
+		"splits the job `%s` in two, and lets both halves finish",
+		(job) => {
+			expect(ci.jobs[job].strategy).toEqual({
+				"fail-fast": false,
+				matrix: { part: ["packages", "tooling"] },
+			});
+			// Each half tests its own part; whatever else has a condition runs in `tooling`, once.
+			for (const step of ci.jobs[job].steps as WorkflowStep[]) {
+				expect([undefined, "matrix.part == 'tooling'"]).toContain(step.if);
+				if (step.name === "Test") expect(step.if).toBeUndefined();
+			}
+		},
+	);
+
+	it("runs every test file in one half, and in one only", async () => {
+		const dir = mkdtempSync(join(realpathSync(tmpdir()), "ci-halves-"));
+		// This process's own Vitest variables would reach the ones started here.
+		const env = Object.fromEntries(
+			Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST")),
+		);
+		const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+		const filesOf = async (script: string): Promise<string[]> => {
+			const output = join(dir, `${script.replace(":", "-")}.json`);
+			const list = scripts[script].replace(
+				/^vitest run/,
+				`vitest list --filesOnly --json=${output}`,
+			);
+			await promisify(execFile)("pnpm", ["exec", "sh", "-c", list], {
+				cwd: ROOT,
+				env,
+				timeout: 60_000,
+				killSignal: "SIGKILL",
+			});
+			return JSON.parse(readFileSync(output, "utf8")).map((entry: { file: string }) => entry.file);
+		};
+		try {
+			const [all = [], packages = [], tooling = []] = await Promise.all(
+				["test", "test:packages", "test:tooling"].map(filesOf),
+			);
+			expect(packages).not.toEqual([]);
+			expect(tooling).not.toEqual([]);
+			expect([...packages, ...tooling].sort()).toEqual(all.sort());
+		} finally {
+			rmSync(dir, { recursive: true });
+		}
+	}, 70_000);
+
+	it("skips the checks only when the job `plan` names a run that passed", () => {
+		// `!cancelled()` runs them when `plan` was skipped or failed: its output is empty then.
+		const unchecked = "!cancelled() && !needs.plan.outputs.checked_run";
+		expect(ci.jobs.suite.needs).toBe("plan");
+		expect(ci.jobs.suite.if).toBe(expression(unchecked));
+		expect(ci.jobs["new-project"].needs).toBe("plan");
+		expect(ci.jobs["new-project"].if).toContain(unchecked);
+	});
+
+	it("looks for that run after a push alone, and never fails a release over it", () => {
+		const { plan } = ci.jobs;
+		expect(plan.if).toBe("github.event_name == 'push'");
+		expect(plan["continue-on-error"]).toBe(true);
+		expect(plan.permissions).toEqual({ actions: "read", contents: "read" });
+		expect(plan.outputs).toEqual({ checked_run: expression("steps.find.outputs.checked_run") });
+		expect(collectRunCommands({ jobs: { plan } })).toEqual(["node scripts/checked-tree.mts find"]);
+	});
+
+	it("ends in the job `checks`, which always runs and waits for every other job", () => {
+		const { checks, ...others } = ci.jobs;
+		expect(checks.name).toBe("Checks");
+		expect(checks.if).toBe("always()");
+		expect([...checks.needs].sort()).toEqual(Object.keys(others).sort());
+		expect(checks["continue-on-error"]).toBeUndefined();
+	});
+
+	it("records a tree as passed after the verdict, and never from a push", () => {
+		const steps: WorkflowStep[] = ci.jobs.checks.steps;
+		const verdict = steps.findIndex((step) => step.run === "node scripts/checked-tree.mts verdict");
+		const record = steps.findIndex((step) => step.uses?.startsWith("actions/upload-artifact@"));
+		expect(verdict).toBeGreaterThan(-1);
+		expect(steps[verdict]?.if).toBeUndefined();
+		expect(record).toBeGreaterThan(verdict);
+		// A condition without always() or failure() needs the verdict before it to have passed.
+		for (const step of steps.slice(verdict + 1))
+			expect(step.if).toBe("github.event_name != 'push'");
+	});
+
 	it("checks the template as a new project too, in this repository alone", () => {
-		expect(ci.jobs["new-project"].name).toBe("New project");
-		expect(ci.jobs["new-project"].if).toBe("github.repository == 'auditmos/hono-on-cf'");
+		expect(ci.jobs["new-project"].name).toBe(`New project (${expression("matrix.part")})`);
+		expect(ci.jobs["new-project"].if).toMatch(
+			/^\$\{\{ .* && github\.repository == 'auditmos\/hono-on-cf' \}\}$/,
+		);
 		expect(collectRunCommands({ jobs: { project: ci.jobs["new-project"] } }).slice(0, 2)).toEqual([
 			"pnpm install --frozen-lockfile",
 			"printf 'my-app\\nexample.com\\n' | pnpm run init-project",
 		]);
 	});
 
-	// The job `checks` is the reference: a check added there and not here fails.
-	it("runs on the new project every check that the job `checks` runs, in the same order", () => {
+	// The job `suite` is the reference: a check added there and not here fails.
+	it("runs on the new project every check that the job `suite` runs, in the same order", () => {
 		const stepsAfter = (job: string, name: string): WorkflowStep[] => {
 			const steps: WorkflowStep[] = ci.jobs[job].steps;
 			const index = steps.findIndex((step) => step.name === name);
 			expect(index).toBeGreaterThan(-1);
 			return steps.slice(index + 1);
 		};
-		const checks = stepsAfter("checks", "Install dependencies");
+		const checks = stepsAfter("suite", "Install dependencies");
 		expect(checks).not.toEqual([]);
 		expect(stepsAfter("new-project", "Initialize the project")).toEqual(checks);
 	});
@@ -222,7 +312,7 @@ describe("release workflow", () => {
 		expect(release.jobs.ci).toEqual({
 			name: "CI",
 			uses: "./.github/workflows/ci.yml",
-			permissions: { contents: "read" },
+			permissions: { actions: "read", contents: "read" },
 		});
 		const commands = collectRunCommands(release);
 		for (const check of ["lint:ci", "types", "test", "check:docs", "knip"]) {
@@ -232,6 +322,10 @@ describe("release workflow", () => {
 
 	it("releases only what passed those checks", () => {
 		expect(release.jobs.release.needs).toBe("ci");
+		// GitHub's default condition would skip the release when CI skipped what was already checked.
+		expect(release.jobs.release.if).toBe(
+			expression("!cancelled() && needs.ci.result == 'success'"),
+		);
 		expect(semanticRelease).toBeGreaterThan(0);
 	});
 

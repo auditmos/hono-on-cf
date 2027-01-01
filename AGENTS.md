@@ -62,9 +62,9 @@ All four run on every pull request, along with `pnpm run lint:ci` (which fails o
 
 ## Commits and releases
 
-A pull request runs `.github/workflows/ci.yml`: the peer-dependency check, lint, types, tests, the documentation check and knip, plus, in the template's own repository, the job `New project`: the same checks, in the same order, on a freshly initialised project (a test fails when that job lacks one). The two bots that open pull requests start the same workflow on their branch.
+A pull request runs `.github/workflows/ci.yml`: the peer-dependency check, lint, types, tests, the documentation check and knip, plus, in the template's own repository, the job `New project`: the same checks, in the same order, on a freshly initialised project (a test fails when that job lacks one). Both run as two parallel halves, `packages` and `tooling` (`test:packages`, `test:tooling`), and the job `Checks` gives the one result to require. The two bots that open pull requests start the same workflow on their branch. How it is split and when it is skipped: `docs/decisions/ci-speed.md`.
 
-Commits follow Conventional Commits. A push to `main` runs `.github/workflows/release.yml`: the same checks, then semantic-release (`.releaserc.json`), which cuts a release for a `feat:`, `fix:`, `perf:`, `revert:` or `refactor:` commit and none for `docs:`, `chore:`, `build:` or `test:`. It deploys nothing. Never push a version tag by hand: semantic-release creates it. The git hooks run `lint:ci` before a commit and `types` and `knip` before a push.
+Commits follow Conventional Commits. A push to `main` runs `.github/workflows/release.yml`: the same checks, skipped when they already passed on the identical git tree in a pull request, then semantic-release (`.releaserc.json`), which cuts a release for a `feat:`, `fix:`, `perf:`, `revert:` or `refactor:` commit and none for `docs:`, `chore:`, `build:` or `test:`. It deploys nothing. Never push a version tag by hand: semantic-release creates it. The git hooks run `lint:ci` before a commit and `types` and `knip` before a push.
 
 ## Deployment
 
