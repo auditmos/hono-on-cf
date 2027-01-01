@@ -32,6 +32,7 @@ type WorkflowRun = {
 	event: string;
 	status: string;
 	conclusion: string | null;
+	head_commit: { tree_id: string } | null;
 };
 
 /** Reads one path of GitHub's REST API, relative to the repository. */
@@ -57,7 +58,10 @@ export function findCheckedRun(tree: string, api: Api): number | undefined {
 			run.path === CI_WORKFLOW &&
 			PULL_REQUEST_EVENTS.has(run.event) &&
 			run.status === "completed" &&
-			run.conclusion === "success"
+			run.conclusion === "success" &&
+			// The run names its artifact itself, and a branch can rewrite ci.yml. With the branch's own
+			// tree equal too, the ci.yml that ran is the one that was merged.
+			run.head_commit?.tree_id === tree
 		) {
 			return run.id;
 		}

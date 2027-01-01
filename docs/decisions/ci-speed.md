@@ -30,19 +30,19 @@ A merge ran all of it a second time before the release. In the five merges compa
 
 The cut follows the measured times: about 36 s for `packages`, 31 s for `tooling`, which also takes the checks that are not tests (about 10 s). If they drift apart, move a project, and keep `tooling` the one that excludes.
 
-Three workers on four cores stay busy to the end of both halves, so the gain is in a second machine, not in more workers. `lint-probes` stays after the rest of `tooling`: it writes files into the tree the other tests read.
+Vitest runs three workers on the runner's four cores, beside its own process that transforms the files, and the workers had no idle gap before the last file. So the work went to a second machine; more workers were not measured. `lint-probes` stays after the rest of `tooling`: it writes files into the tree the other tests read.
 
 ## When the checks are skipped
 
 `scripts/checked-tree.mts` decides, in the job `Plan`, and only on a push.
 
-- A run that passes ends with an artifact named `checks-passed-<tree>`. On a pull request the checkout is the merge with `main`, so that is the tree that was tested. The branch's own tree is not proof: `main` may have moved since.
-- After a merge, `Plan` looks for the artifact of the tree that was pushed. It counts when its run is of `ci.yml`, came from a pull request or from a bot's dispatch on its branch, finished, succeeded, and is not a fork's. A fork can rewrite the workflow and name an artifact as it likes.
-- Anything else runs the full checks: no artifact, an expired one (14 days), a tree that differs by one byte, a request to GitHub that fails, `Plan` itself failing.
+- A run that passes ends with an artifact named `checks-passed-<tree>`. On a pull request the checkout is the merge with `main`, so that is the tree that was tested.
+- After a merge, `Plan` looks for the artifact of the tree that was pushed. It counts when its run is of `ci.yml`, came from a pull request or from a bot's dispatch on its branch, finished, succeeded, is not a fork's, and its branch's own tree is the same one too. A run names its artifact itself, and a branch can rewrite `ci.yml`; with the branch's tree equal, the `ci.yml` that ran is the one that was merged.
+- Anything else runs the full checks: no artifact, an expired one (14 days), a tree that differs by one byte, a branch that was behind `main`, a request to GitHub that fails, `Plan` itself failing.
 
 `Checks` accepts a skipped job only when `Plan` named a run, or when it is `New project` outside the template.
 
-The artifact is used instead of the pull request's head commit because it names the tested tree itself, covers merge, squash and rebase alike, and needs only `actions: read`. `release.yml` grants that, and it is the file the five templates share.
+The branch's tree alone is not enough: `main` may have moved, and then CI tested the merge, not the branch. The two together cover merge, squash and rebase alike, and need only `actions: read`. `release.yml` grants that, and it is the file the five templates share.
 
 ## Trade-offs accepted
 

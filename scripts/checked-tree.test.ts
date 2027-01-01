@@ -24,6 +24,7 @@ const passedRun = {
 	event: "pull_request",
 	status: "completed",
 	conclusion: "success",
+	head_commit: { tree_id: TREE },
 };
 
 /** GitHub with these artifacts, and each run `passedRun` with the changes given for its id. */
@@ -72,6 +73,12 @@ describe("findCheckedRun", () => {
 		["the run was cancelled", [artifact()], { 10: { conclusion: "cancelled" } }],
 		["the run has not finished", [artifact()], { 10: { status: "in_progress", conclusion: null } }],
 		["another workflow made it", [artifact()], { 10: { path: ".github/workflows/x.yml" } }],
+		[
+			"the run's own commit has another tree, so its ci.yml may differ",
+			[artifact()],
+			{ 10: { head_commit: { tree_id: OTHER_TREE } } },
+		],
+		["the run names no commit", [artifact()], { 10: { head_commit: null } }],
 		["the run was no pull request's", [artifact()], { 10: { event: "push" } }],
 	])("finds nothing when %s", (_case, artifacts, runs) => {
 		expect(findCheckedRun(TREE, github(artifacts, runs))).toBeUndefined();
@@ -192,10 +199,11 @@ describe("the command", () => {
 
 	it("writes the run that checked this tree", () => {
 		const artifacts = JSON.stringify({ artifacts: [artifact({ name: artifactName(tree) })] });
+		const passed = JSON.stringify({ ...passedRun, head_commit: { tree_id: tree } });
 		const gh = [
 			'case "$2" in',
 			`repos/acme/app/actions/artifacts*) echo '${artifacts}' ;;`,
-			`repos/acme/app/actions/runs/10) echo '${JSON.stringify(passedRun)}' ;;`,
+			`repos/acme/app/actions/runs/10) echo '${passed}' ;;`,
 			"*) exit 1 ;;",
 			"esac",
 		].join("\n");
