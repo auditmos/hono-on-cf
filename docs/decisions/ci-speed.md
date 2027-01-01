@@ -5,7 +5,7 @@
 ## Decision
 
 - The checks run in two parallel jobs, `Suite (packages)` and `Suite (tooling)`. In the template, `New project` is split the same way.
-- A push to `main` skips them when CI has already passed on exactly the same git tree in a pull request.
+- A push to `main` skips them when CI has already passed on exactly the same git tree in the merged pull request.
 - The job `Checks` runs last, always, and is the one result to require before a merge.
 
 ## Context
@@ -34,20 +34,21 @@ Vitest runs three workers on the runner's four cores, beside its own process tha
 
 ## When the checks are skipped
 
-`scripts/checked-tree.mts` decides, in the job `Plan`, and only on a push.
+The job `Plan` in `release.yml` decides, with `scripts/tested-tree.ts`. `ci.yml` holds no skip logic. `release.yml`, the script and its test are the same files in all five templates: change one, change the others.
 
-- A pull request's run that passes ends with an artifact named `checks-passed-<tree>`. Its checkout is the merge with `main`, so that is the tree that was tested.
-- After a merge, `Plan` takes the pushed commit, finds the pull request merged into `main` as that commit, and reads every CI run of its last commit. All of them have to have passed, and one of them has to be a pull request's run whose branch had the pushed tree and whose artifact names it.
-- It starts from the merged pull request, and not from the artifact, because a run names its artifact itself: a branch with a rewritten `ci.yml` could vouch for any tree. Every run has to have passed because a pull request of the same commit into another branch runs that branch's `ci.yml`, and the API does not tell the two apart. A pull request that was ever moved to another base does not count either: the move starts no run, so the only one may be by the old base's `ci.yml`.
-- Anything else runs the full checks: a push without a pull request, a fork's pull request, one whose base changed, no artifact, an expired one (14 days), a tree that differs by one byte, a branch that was behind `main`, a bot's pull request (its own run waits for an approval), a request to GitHub that fails, `Plan` itself failing.
+- A CI run names the tree it tested. The last step of `Checks` is called `Tested tree <sha>`. On a pull request the checkout is the merge with `main`, so that is the tree of the merge, not of the branch. The step runs only after every job did what it had to.
+- After a merge, `Plan` takes the pushed commit, finds the pull request merged into `main` as that commit, and reads the CI runs of its last commit. One has to be green and name the pushed tree, and none may be red or still going. A cancelled run and one without jobs, such as a bot's run that waits for an approval, say nothing.
+- It starts from the merged pull request because a run names its tree itself: a run of some other branch could claim any tree.
+- Anything else runs every check: a push without a pull request, a fork's pull request, a red or unfinished run, no run that names the tree, a tree that differs by one byte, a request to GitHub that fails, `Plan` itself failing.
 
-`Checks` accepts a skipped job only when `Plan` named a run, or when it is `New project` outside the template.
+`Checks` accepts a skipped job only when it is `New project` outside the template. `release` accepts a skipped CI only when `Plan` asked for the skip.
 
-The branch's tree alone is not enough: `main` may have moved, and then CI tested the merge, not the branch. The two together cover merge, squash and rebase alike, and need `actions: read` and `pull-requests: read`. `release.yml` grants them, and it is the file the five templates share.
+`Plan` needs `actions: read` and `pull-requests: read`. `ci.yml` only reads the repository.
 
 ## Trade-offs accepted
 
 - Every job sets itself up again (about 20 s), and GitHub bills a private repository per started minute of each job. A project made from the template may therefore use more minutes per pull request while it waits less. In a public repository the minutes are free. To go back, run `pnpm run test` in one job.
+- A push straight to `main` waits about 10 s for `Plan` before its checks start.
 - What can differ between two runs of one tree, such as a newer runner image, is no longer seen on the merge. The next pull request sees it.
 
 ## Not changed
