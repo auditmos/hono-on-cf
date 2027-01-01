@@ -24,7 +24,7 @@ One way to deploy across the templates means that what someone learns in one wor
 ## Trade-offs accepted
 
 - `cf deploy` moves all traffic at once. The 10% canary, the readiness gate and the automatic rollback are gone: whoever deploys checks `GET /health/ready` and, if it fails, deploys the last commit that worked.
-- Nothing makes a deploy wait for the checks or for a reviewer. A merge to `main` still runs the checks and cuts the release, but a deploy takes whatever is checked out.
+- Nothing makes a deploy wait for the checks or for a reviewer. A release still needs the checks to have passed, on the merge or on its pull request ([ci-speed.md](./ci-speed.md)), but a deploy takes whatever is checked out.
 - An environment without a custom domain is no longer refused.
 
 ## The scripts refuse `--`

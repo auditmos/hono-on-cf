@@ -24,23 +24,46 @@ env:
   SKIP_SIMPLE_GIT_HOOKS: "1"
 
 jobs:
+  # Did the merged pull request's CI pass on exactly these files? Any doubt, and a
+  # failure of this job, runs every check. Installs nothing: the script runs on the
+  # runner's own Node.js.
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      tested: ${{ steps.plan.outputs.tested }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Look for a green run on this tree
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/tested-tree.ts
+
   # The checks a pull request gets, from the same file: nothing is released
-  # that a pull request would not have been allowed to merge. A ci.yml that skips
-  # what the pull request already checked needs the other two to find that run.
+  # that a pull request would not have been allowed to merge.
   ci:
     name: CI
+    needs: plan
+    if: ${{ !cancelled() && !(needs.plan.result == 'success' && needs.plan.outputs.tested == 'true') }}
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
-      actions: read
-      pull-requests: read
 
+  # Skipped checks count only when the plan asked for the skip.
   release:
     name: Release
-    needs: ci
-    # Spelled out, because GitHub's default condition also skips this job when a job
-    # further up was skipped.
-    if: ${{ !cancelled() && needs.ci.result == 'success' }}
+    needs: [plan, ci]
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.plan.result == 'success' && needs.plan.outputs.tested == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

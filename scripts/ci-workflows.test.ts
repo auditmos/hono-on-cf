@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,7 @@ function collectRunCommands(workflow: {
 type WorkflowStep = {
 	name?: string;
 	if?: string;
+	env?: Record<string, string>;
 	run?: string;
 	uses?: string;
 	with?: Record<string, string | boolean>;
@@ -142,26 +143,10 @@ describe("CI workflow", () => {
 		}
 	}, 70_000);
 
-	it("skips the checks only when the job `plan` names a run that passed", () => {
-		// `!cancelled()` runs them when `plan` was skipped or failed: its output is empty then.
-		const unchecked = "!cancelled() && !needs.plan.outputs.checked_run";
-		expect(ci.jobs.suite.needs).toBe("plan");
-		expect(ci.jobs.suite.if).toBe(expression(unchecked));
-		expect(ci.jobs["new-project"].needs).toBe("plan");
-		expect(ci.jobs["new-project"].if).toContain(unchecked);
-	});
-
-	it("looks for that run after a push alone, and never fails a release over it", () => {
-		const { plan } = ci.jobs;
-		expect(plan.if).toBe("github.event_name == 'push'");
-		expect(plan["continue-on-error"]).toBe(true);
-		expect(plan.permissions).toEqual({
-			actions: "read",
-			contents: "read",
-			"pull-requests": "read",
-		});
-		expect(plan.outputs).toEqual({ checked_run: expression("steps.find.outputs.checked_run") });
-		expect(collectRunCommands({ jobs: { plan } })).toEqual(["node scripts/checked-tree.mts find"]);
+	it("runs the job `suite` always: release.yml alone decides to skip the checks", () => {
+		expect(ci.jobs.suite.if).toBeUndefined();
+		expect(ci.jobs.suite.needs).toBeUndefined();
+		expect(ci.jobs["new-project"].needs).toBeUndefined();
 	});
 
 	it("ends in the job `checks`, which always runs and waits for every other job", () => {
@@ -172,23 +157,61 @@ describe("CI workflow", () => {
 		expect(checks["continue-on-error"]).toBeUndefined();
 	});
 
-	it("records a tree as passed after the verdict, and only on a pull request", () => {
+	describe("the verdict of the job `checks`", () => {
 		const steps: WorkflowStep[] = ci.jobs.checks.steps;
-		const verdict = steps.findIndex((step) => step.run === "node scripts/checked-tree.mts verdict");
-		const record = steps.findIndex((step) => step.uses?.startsWith("actions/upload-artifact@"));
-		expect(verdict).toBeGreaterThan(-1);
-		expect(steps[verdict]?.if).toBeUndefined();
-		expect(record).toBeGreaterThan(verdict);
-		// A condition without always() or failure() needs the verdict before it to have passed.
-		for (const step of steps.slice(verdict + 1))
-			expect(step.if).toBe("github.event_name == 'pull_request'");
+		const verdict = steps.findIndex((step) => step.name === "Every job did what it had to");
+
+		/** Runs the step as the runner does, for these results of the two jobs. */
+		const passes = (SUITE: string, NEW_PROJECT: string, IS_TEMPLATE: boolean): boolean =>
+			spawnSync("bash", ["-e", "-c", steps[verdict]?.run ?? "exit 2"], {
+				env: { PATH: process.env.PATH, SUITE, NEW_PROJECT, IS_TEMPLATE: String(IS_TEMPLATE) },
+				timeout: 10_000,
+				killSignal: "SIGKILL",
+			}).status === 0;
+
+		it("reads the results of the two jobs and the repository", () => {
+			expect(steps[verdict]?.env).toEqual({
+				SUITE: expression("needs.suite.result"),
+				NEW_PROJECT: expression("needs.new-project.result"),
+				IS_TEMPLATE: expression("github.repository == 'auditmos/hono-on-cf'"),
+			});
+		});
+
+		it("passes when both jobs succeeded", () => {
+			expect(passes("success", "success", true)).toBe(true);
+			expect(passes("success", "success", false)).toBe(true);
+		});
+
+		it("lets a project skip the job `New project`, and the template not", () => {
+			expect(passes("success", "skipped", false)).toBe(true);
+			expect(passes("success", "skipped", true)).toBe(false);
+		});
+
+		it.each(["failure", "cancelled", "skipped", ""])("fails when `suite` ended as %j", (result) => {
+			expect(passes(result, "success", true)).toBe(false);
+			expect(passes(result, "success", false)).toBe(false);
+			expect(passes(result, "skipped", false)).toBe(false);
+		});
+
+		it.each(["failure", "cancelled", ""])("fails when `new-project` ended as %j", (result) => {
+			expect(passes("success", result, true)).toBe(false);
+			expect(passes("success", result, false)).toBe(false);
+		});
+
+		it("comes before the run names its tree, which needs it to have passed", () => {
+			expect(steps.slice(verdict).map((step) => step.name)).toEqual([
+				"Every job did what it had to",
+				"Read the tested tree",
+				`Tested tree ${expression("steps.tree.outputs.sha")}`,
+			]);
+			// A condition such as always() would name the tree of a run that failed.
+			for (const step of steps.slice(verdict)) expect(step.if).toBeUndefined();
+		});
 	});
 
 	it("checks the template as a new project too, in this repository alone", () => {
 		expect(ci.jobs["new-project"].name).toBe(`New project (${expression("matrix.part")})`);
-		expect(ci.jobs["new-project"].if).toMatch(
-			/^\$\{\{ .* && github\.repository == 'auditmos\/hono-on-cf' \}\}$/,
-		);
+		expect(ci.jobs["new-project"].if).toBe("github.repository == 'auditmos/hono-on-cf'");
 		expect(collectRunCommands({ jobs: { project: ci.jobs["new-project"] } }).slice(0, 2)).toEqual([
 			"pnpm install --frozen-lockfile",
 			"printf 'my-app\\nexample.com\\n' | pnpm run init-project",
@@ -313,11 +336,11 @@ describe("release workflow", () => {
 	});
 
 	it("calls the CI workflow instead of duplicating its steps", () => {
-		expect(release.jobs.ci).toEqual({
+		expect(release.jobs.ci).toMatchObject({
 			name: "CI",
 			uses: "./.github/workflows/ci.yml",
-			permissions: { actions: "read", contents: "read", "pull-requests": "read" },
 		});
+		expect(release.jobs.ci.permissions).toEqual({ contents: "read" });
 		const commands = collectRunCommands(release);
 		for (const check of ["lint:ci", "types", "test", "check:docs", "knip"]) {
 			expect(commands).not.toContain(`pnpm run ${check}`);
@@ -325,11 +348,9 @@ describe("release workflow", () => {
 	});
 
 	it("releases only what passed those checks", () => {
-		expect(release.jobs.release.needs).toBe("ci");
-		// GitHub's default condition would skip the release when CI skipped what was already checked.
-		expect(release.jobs.release.if).toBe(
-			expression("!cancelled() && needs.ci.result == 'success'"),
-		);
+		// Its condition, with the skip that counts as passed: scripts/tested-tree.test.ts.
+		expect(release.jobs.release.needs).toContain("ci");
+		expect(release.jobs.release.if).toContain("needs.ci.result == 'success'");
 		expect(semanticRelease).toBeGreaterThan(0);
 	});
 
