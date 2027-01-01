@@ -8,120 +8,103 @@ import { type Api, artifactName, findCheckedRun, type Needs, problems } from "./
 const ROOT = join(import.meta.dirname, "..");
 const TREE = "a".repeat(40);
 const OTHER_TREE = "b".repeat(40);
-const REPOSITORY = 1;
-const FORK = 2;
+const COMMIT = "c".repeat(40);
+const HEAD = "d".repeat(40);
+const PUSH = { commit: COMMIT, tree: TREE, branch: "main" };
+const REPOSITORY = { id: 1 };
+const FORK = { id: 2 };
 
-const artifact = (changes: object = {}) => ({
-	name: artifactName(TREE),
-	expired: false,
-	workflow_run: { id: 10, repository_id: REPOSITORY, head_repository_id: REPOSITORY },
-	...changes,
-});
+const mergedPull = {
+	merged_at: "2027-01-01T00:00:00Z",
+	merge_commit_sha: COMMIT,
+	base: { ref: "main", repo: REPOSITORY },
+	head: { sha: HEAD, repo: REPOSITORY },
+};
 
 const passedRun = {
 	id: 10,
-	path: ".github/workflows/ci.yml",
 	event: "pull_request",
 	status: "completed",
 	conclusion: "success",
-	head_sha: "c".repeat(40),
 	head_commit: { tree_id: TREE },
 };
 
-/**
- * GitHub with these artifacts, each run `passedRun` with the changes given for its id, and
- * `ofCommit` the CI runs of the commit.
- */
-const github =
-	(
-		artifacts: object[],
-		runs: Record<number, object> = {},
-		ofCommit: object = { total_count: 1, workflow_runs: [passedRun] },
-	): Api =>
-	(path) => {
-		if (path.startsWith("actions/artifacts?")) return { artifacts };
-		if (path === `actions/workflows/ci.yml/runs?head_sha=${passedRun.head_sha}&per_page=100`) {
-			return ofCommit;
-		}
-		const id = Number(/^actions\/runs\/(\d+)$/.exec(path)?.[1]);
-		return { ...passedRun, id, ...runs[id] };
+const proof = { name: artifactName(TREE), expired: false, workflow_run: { id: 10 } };
+
+/** GitHub after a merge whose tree was checked, but for what is given. */
+function github({
+	pulls = [mergedPull] as object[],
+	runs = [passedRun] as object[],
+	total = runs.length,
+	artifacts = [proof] as object[],
+} = {}): Api {
+	const answers: Record<string, unknown> = {
+		[`commits/${COMMIT}/pulls`]: pulls,
+		[`actions/workflows/ci.yml/runs?head_sha=${HEAD}&per_page=100`]: {
+			total_count: total,
+			workflow_runs: runs,
+		},
+		[`actions/artifacts?name=${artifactName(TREE)}&per_page=100`]: { artifacts },
 	};
+	return (path) => answers[path] ?? expect.unreachable(`unexpected request: ${path}`);
+}
 
 describe("findCheckedRun", () => {
-	it("finds the run that passed on the same tree", () => {
-		expect(findCheckedRun(TREE, github([artifact()]))).toBe(10);
+	it("finds the run that checked this tree for the merged pull request", () => {
+		expect(findCheckedRun(PUSH, github())).toBe(10);
 	});
 
-	it("asks GitHub for that tree's artifact alone", () => {
-		const paths: string[] = [];
-		findCheckedRun(TREE, (path) => {
-			paths.push(path);
-			return github([])(path);
-		});
-		expect(paths).toEqual([`actions/artifacts?name=checks-passed-${TREE}&per_page=100`]);
+	it.each<[string, object[]]>([
+		["a push without a pull request", []],
+		["a pull request that is not merged", [{ ...mergedPull, merged_at: null }]],
+		["one merged as another commit", [{ ...mergedPull, merge_commit_sha: HEAD }]],
+		["one into another branch", [{ ...mergedPull, base: { ref: "side", repo: REPOSITORY } }]],
+		["one from a fork", [{ ...mergedPull, head: { sha: HEAD, repo: FORK } }]],
+		["one whose fork is deleted", [{ ...mergedPull, head: { sha: HEAD, repo: null } }]],
+	])("finds nothing for %s", (_case, pulls) => {
+		expect(findCheckedRun(PUSH, github({ pulls }))).toBeUndefined();
 	});
 
-	// A pull request into a side branch runs that branch's ci.yml, which can claim anything.
 	it.each<[string, object]>([
 		["failed", { conclusion: "failure" }],
 		["was cancelled", { conclusion: "cancelled" }],
 		["waits for an approval", { conclusion: "action_required" }],
 		["is still going", { status: "in_progress", conclusion: null }],
-	])("finds nothing when another CI run of the same commit %s", (_case, changes) => {
+	])("finds nothing when a run of the pull request's commit %s", (_case, changes) => {
 		const other = { ...passedRun, id: 11, ...changes };
-		const ofCommit = { total_count: 2, workflow_runs: [passedRun, other] };
-		expect(findCheckedRun(TREE, github([artifact()], {}, ofCommit))).toBeUndefined();
+		// Alone, and beside one that passed: that one may be by a side branch's ci.yml.
+		expect(findCheckedRun(PUSH, github({ runs: [{ ...passedRun, ...changes }] }))).toBeUndefined();
+		expect(findCheckedRun(PUSH, github({ runs: [passedRun, other] }))).toBeUndefined();
 	});
 
-	it("finds nothing when it cannot see every CI run of the commit", () => {
-		for (const ofCommit of [
-			{ total_count: 101, workflow_runs: [passedRun] },
-			{ total_count: 0, workflow_runs: [] },
-		]) {
-			expect(findCheckedRun(TREE, github([artifact()], {}, ofCommit))).toBeUndefined();
-		}
-	});
-
-	it.each<[string, object[], Record<number, object>]>([
-		["there is none", [], {}],
-		["the tree is another one", [artifact({ name: artifactName(OTHER_TREE) })], {}],
-		["the artifact has expired", [artifact({ expired: true })], {}],
-		["the artifact names no run", [artifact({ workflow_run: null })], {}],
+	it.each<[string, Parameters<typeof github>[0]]>([
+		["the commit has no run", { runs: [] }],
+		["GitHub does not list every run", { total: 101 }],
+		["a bot or a person started the run", { runs: [{ ...passedRun, event: "workflow_dispatch" }] }],
 		[
-			"it comes from a fork, which can rewrite the workflow",
-			[
-				artifact({
-					workflow_run: { id: 10, repository_id: REPOSITORY, head_repository_id: FORK },
-				}),
-			],
-			{},
+			"the pull request's tree is another one",
+			{ runs: [{ ...passedRun, head_commit: { tree_id: OTHER_TREE } }] },
 		],
-		["the run failed", [artifact()], { 10: { conclusion: "failure" } }],
-		["the run was cancelled", [artifact()], { 10: { conclusion: "cancelled" } }],
-		["the run has not finished", [artifact()], { 10: { status: "in_progress", conclusion: null } }],
-		["another workflow made it", [artifact()], { 10: { path: ".github/workflows/x.yml" } }],
+		["the run names no commit", { runs: [{ ...passedRun, head_commit: null }] }],
+		["the run tested another tree, main having moved", { artifacts: [] }],
+		["the artifact has expired", { artifacts: [{ ...proof, expired: true }] }],
 		[
-			"the run's own commit has another tree",
-			[artifact()],
-			{ 10: { head_commit: { tree_id: OTHER_TREE } } },
+			"the artifact is for another tree",
+			{ artifacts: [{ ...proof, name: artifactName(OTHER_TREE) }] },
 		],
-		["the run names no commit", [artifact()], { 10: { head_commit: null } }],
-		["it ran on a push", [artifact()], { 10: { event: "push" } }],
-		["it was started by hand or by a bot", [artifact()], { 10: { event: "workflow_dispatch" } }],
-	])("finds nothing when %s", (_case, artifacts, runs) => {
-		expect(findCheckedRun(TREE, github(artifacts, runs))).toBeUndefined();
+		// A branch with a rewritten ci.yml can upload one under this name.
+		[
+			"another commit's run made the artifact",
+			{ artifacts: [{ ...proof, workflow_run: { id: 99 } }] },
+		],
+		["the artifact names no run", { artifacts: [{ ...proof, workflow_run: null }] }],
+	])("finds nothing when %s", (_case, answers) => {
+		expect(findCheckedRun(PUSH, github(answers))).toBeUndefined();
 	});
 
-	it("goes on to the next run when one does not count", () => {
-		const second = { id: 11, repository_id: REPOSITORY, head_repository_id: REPOSITORY };
-		const api = github([artifact(), artifact({ workflow_run: second })], {
-			10: { conclusion: "failure" },
-		});
-		expect(findCheckedRun(TREE, api)).toBe(11);
-	});
-
-	it.each(["", "HEAD", `${TREE}&x=1`])("refuses %j, which is no tree", (tree) => {
-		expect(() => findCheckedRun(tree, github([artifact()]))).toThrow("not a git tree");
+	it.each(["", "HEAD", `${TREE}&x=1`])("refuses %j, which is no git object", (id) => {
+		expect(() => findCheckedRun({ ...PUSH, tree: id }, github())).toThrow("not a git object");
+		expect(() => findCheckedRun({ ...PUSH, commit: id }, github())).toThrow("not a git object");
 	});
 });
 
@@ -208,6 +191,7 @@ describe("the command", () => {
 					...process.env,
 					PATH: [dir, process.env.PATH].join(delimiter),
 					GH_REPO: "acme/app",
+					GITHUB_REF_NAME: "main",
 					GITHUB_OUTPUT: outputFile,
 					...env,
 				},
@@ -216,27 +200,30 @@ describe("the command", () => {
 		return { status, log: stdout + stderr, stdout, output: readFileSync(outputFile, "utf8") };
 	}
 
-	const tree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], {
+	const [tree = "", commit = ""] = execFileSync("git", ["rev-parse", "HEAD^{tree}", "HEAD"], {
 		cwd: ROOT,
 		encoding: "utf8",
-	}).trim();
+	})
+		.trim()
+		.split("\n");
 
 	it("names the artifact after the tree that is checked out", () => {
 		expect(run("name").stdout).toBe(`checks-passed-${tree}\n`);
 	});
 
 	it("writes the run that checked this tree", () => {
-		const artifacts = JSON.stringify({ artifacts: [artifact({ name: artifactName(tree) })] });
-		const passed = JSON.stringify({ ...passedRun, head_commit: { tree_id: tree } });
-		const ofCommit = JSON.stringify({ total_count: 1, workflow_runs: [passedRun] });
-		const gh = [
-			'case "$2" in',
-			`repos/acme/app/actions/artifacts*) echo '${artifacts}' ;;`,
-			`repos/acme/app/actions/runs/10) echo '${passed}' ;;`,
-			`repos/acme/app/actions/workflows/ci.yml/runs*) echo '${ofCommit}' ;;`,
-			"*) exit 1 ;;",
-			"esac",
-		].join("\n");
+		const answers = {
+			[`commits/${commit}/pulls`]: [{ ...mergedPull, merge_commit_sha: commit }],
+			"actions/workflows/ci.yml/runs*": {
+				total_count: 1,
+				workflow_runs: [{ ...passedRun, head_commit: { tree_id: tree } }],
+			},
+			"actions/artifacts*": { artifacts: [{ ...proof, name: artifactName(tree) }] },
+		};
+		const cases = Object.entries(answers).map(
+			([path, answer]) => `repos/acme/app/${path}) echo '${JSON.stringify(answer)}' ;;`,
+		);
+		const gh = ['case "$2" in', ...cases, "*) exit 1 ;;", "esac"].join("\n");
 		expect(run("find", { gh })).toMatchObject({ status: 0, output: "checked_run=10\n" });
 	});
 
@@ -244,7 +231,7 @@ describe("the command", () => {
 		["a request fails", "echo 'HTTP 403' >&2; exit 1"],
 		["the answer is no JSON", "echo '<html>'"],
 		["the answer has another shape", "echo '{}'"],
-		["there is no run", `echo '{"artifacts":[]}'`],
+		["there is no pull request", "echo '[]'"],
 	])("asks for the full checks, and does not fail, when %s", (_case, gh) => {
 		expect(run("find", { gh })).toMatchObject({ status: 0, output: "checked_run=\n" });
 	});

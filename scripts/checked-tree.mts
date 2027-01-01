@@ -15,72 +15,76 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const CI_WORKFLOW = ".github/workflows/ci.yml";
-
-type Artifact = {
-	name: string;
-	expired: boolean;
-	workflow_run: { id: number; repository_id: number; head_repository_id: number } | null;
+type PullRequest = {
+	merged_at: string | null;
+	merge_commit_sha: string | null;
+	base: { ref: string; repo: { id: number } };
+	head: { sha: string; repo: { id: number } | null };
 };
 
 type WorkflowRun = {
 	id: number;
-	path: string;
 	event: string;
 	status: string;
 	conclusion: string | null;
-	head_sha: string;
 	head_commit: { tree_id: string } | null;
 };
+
+type Artifact = { name: string; expired: boolean; workflow_run: { id: number } | null };
 
 /** Reads one path of GitHub's REST API, relative to the repository. */
 export type Api = (path: string) => unknown;
 
+/** What was pushed: the commit, its git tree and the branch. */
+export type Push = { commit: string; tree: string; branch: string };
+
 /** The artifact a passed run leaves, named after the git tree it checked. */
 export const artifactName = (tree: string): string => `checks-passed-${tree}`;
 
-const passed = (run: WorkflowRun): boolean =>
-	run.status === "completed" && run.conclusion === "success";
-
 /**
- * True when no CI run of this commit failed or is still going. A pull request into a branch with a
- * rewritten ci.yml runs that ci.yml, and the API does not say so; the run of the pull request into
- * main is then in this list beside it, and has to have passed as well.
+ * The CI run that checked exactly this tree for the pull request merged as this commit, if there
+ * is one. Throws when GitHub cannot say.
+ *
+ * It starts from the merged pull request, not from the artifact: a run names its artifact itself,
+ * so a branch with a rewritten ci.yml could vouch for any tree.
  */
-function everyRunPassed(commit: string, api: Api): boolean {
-	const { total_count, workflow_runs } = api(
-		`actions/workflows/ci.yml/runs?head_sha=${commit}&per_page=100`,
-	) as { total_count: number; workflow_runs: WorkflowRun[] };
-	return (
-		workflow_runs.length > 0 && workflow_runs.length === total_count && workflow_runs.every(passed)
+export function findCheckedRun({ commit, tree, branch }: Push, api: Api): number | undefined {
+	for (const id of [commit, tree]) {
+		if (!/^[0-9a-f]{40,64}$/.test(id)) throw new TypeError(`not a git object: ${id}`);
+	}
+	const pull = (api(`commits/${commit}/pulls`) as PullRequest[]).find(
+		({ merged_at, merge_commit_sha, base, head }) =>
+			merged_at !== null &&
+			merge_commit_sha === commit &&
+			base.ref === branch &&
+			head.repo?.id === base.repo.id,
 	);
-}
+	if (!pull) return undefined;
 
-/** The run that passed CI on exactly this tree, if there is one. Throws when GitHub cannot say. */
-export function findCheckedRun(tree: string, api: Api): number | undefined {
-	if (!/^[0-9a-f]{40,64}$/.test(tree)) throw new TypeError(`not a git tree: ${tree}`);
+	// All of them: a pull request of the same commit into another branch has a run here too, by
+	// that branch's ci.yml, and nothing tells the two apart.
+	const { total_count, workflow_runs } = api(
+		`actions/workflows/ci.yml/runs?head_sha=${pull.head.sha}&per_page=100`,
+	) as { total_count: number; workflow_runs: WorkflowRun[] };
+	const allPassed = workflow_runs.every(
+		({ status, conclusion }) => status === "completed" && conclusion === "success",
+	);
+	if (!allPassed || workflow_runs.length !== total_count) return undefined;
+
+	// The pull request's own tree, and the one its run tested, which is the merge with the branch.
 	const name = artifactName(tree);
 	const { artifacts } = api(`actions/artifacts?name=${name}&per_page=100`) as {
 		artifacts: Artifact[];
 	};
-	for (const artifact of artifacts) {
-		const source = artifact.workflow_run;
-		if (artifact.name !== name || artifact.expired || !source) continue;
-		// A fork's pull request can rewrite ci.yml and name an artifact as it likes.
-		if (source.head_repository_id !== source.repository_id) continue;
-		const run = api(`actions/runs/${source.id}`) as WorkflowRun;
-		if (
-			run.path === CI_WORKFLOW &&
+	return workflow_runs.find(
+		(run) =>
 			run.event === "pull_request" &&
-			passed(run) &&
-			// The run names its artifact itself, so the branch has to have this very tree too.
 			run.head_commit?.tree_id === tree &&
-			everyRunPassed(run.head_sha, api)
-		) {
-			return run.id;
-		}
-	}
-	return undefined;
+			artifacts.some(
+				(artifact) =>
+					artifact.name === name && !artifact.expired && artifact.workflow_run?.id === run.id,
+			),
+	)?.id;
 }
 
 /** The `needs` context of the job that decides. */
@@ -99,9 +103,10 @@ export function problems(needs: Needs, { isTemplate }: { isTemplate: boolean }):
 	});
 }
 
-function checkedOutTree(): string {
-	return execFileSync("git", ["rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim();
-}
+const revision = (name: string): string =>
+	execFileSync("git", ["rev-parse", name], { encoding: "utf8" }).trim();
+
+const checkedOutTree = (): string => revision("HEAD^{tree}");
 
 const githubApi: Api = (path) =>
 	JSON.parse(
@@ -118,7 +123,8 @@ function find(): void {
 	let run: number | undefined;
 	try {
 		const tree = checkedOutTree();
-		run = findCheckedRun(tree, githubApi);
+		const branch = process.env.GITHUB_REF_NAME ?? "";
+		run = findCheckedRun({ commit: revision("HEAD"), tree, branch }, githubApi);
 		console.log(
 			run
 				? `Tree ${tree} passed CI in run ${run}.`

@@ -155,7 +155,11 @@ describe("CI workflow", () => {
 		const { plan } = ci.jobs;
 		expect(plan.if).toBe("github.event_name == 'push'");
 		expect(plan["continue-on-error"]).toBe(true);
-		expect(plan.permissions).toEqual({ actions: "read", contents: "read" });
+		expect(plan.permissions).toEqual({
+			actions: "read",
+			contents: "read",
+			"pull-requests": "read",
+		});
 		expect(plan.outputs).toEqual({ checked_run: expression("steps.find.outputs.checked_run") });
 		expect(collectRunCommands({ jobs: { plan } })).toEqual(["node scripts/checked-tree.mts find"]);
 	});
@@ -312,7 +316,7 @@ describe("release workflow", () => {
 		expect(release.jobs.ci).toEqual({
 			name: "CI",
 			uses: "./.github/workflows/ci.yml",
-			permissions: { actions: "read", contents: "read" },
+			permissions: { actions: "read", contents: "read", "pull-requests": "read" },
 		});
 		const commands = collectRunCommands(release);
 		for (const check of ["lint:ci", "types", "test", "check:docs", "knip"]) {

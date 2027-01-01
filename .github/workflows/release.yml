@@ -26,13 +26,14 @@ env:
 jobs:
   # The checks a pull request gets, from the same file: nothing is released
   # that a pull request would not have been allowed to merge. A ci.yml that skips
-  # what the pull request already checked needs `actions: read` to find that run.
+  # what the pull request already checked needs the other two to find that run.
   ci:
     name: CI
     uses: ./.github/workflows/ci.yml
     permissions:
-      actions: read
       contents: read
+      actions: read
+      pull-requests: read
 
   release:
     name: Release
