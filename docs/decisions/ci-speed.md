@@ -38,8 +38,8 @@ Vitest runs three workers on the runner's four cores, beside its own process tha
 
 - A pull request's run that passes ends with an artifact named `checks-passed-<tree>`. Its checkout is the merge with `main`, so that is the tree that was tested.
 - After a merge, `Plan` takes the pushed commit, finds the pull request merged into `main` as that commit, and reads every CI run of its last commit. All of them have to have passed, and one of them has to be a pull request's run whose branch had the pushed tree and whose artifact names it.
-- It starts from the merged pull request, and not from the artifact, because a run names its artifact itself: a branch with a rewritten `ci.yml` could vouch for any tree. Every run has to have passed because a pull request of the same commit into another branch runs that branch's `ci.yml`, and the API does not tell the two apart.
-- Anything else runs the full checks: a push without a pull request, a fork's pull request, no artifact, an expired one (14 days), a tree that differs by one byte, a branch that was behind `main`, a bot's pull request (its own run waits for an approval), a request to GitHub that fails, `Plan` itself failing.
+- It starts from the merged pull request, and not from the artifact, because a run names its artifact itself: a branch with a rewritten `ci.yml` could vouch for any tree. Every run has to have passed because a pull request of the same commit into another branch runs that branch's `ci.yml`, and the API does not tell the two apart. A pull request that was ever moved to another base does not count either: the move starts no run, so the only one may be by the old base's `ci.yml`.
+- Anything else runs the full checks: a push without a pull request, a fork's pull request, one whose base changed, no artifact, an expired one (14 days), a tree that differs by one byte, a branch that was behind `main`, a bot's pull request (its own run waits for an approval), a request to GitHub that fails, `Plan` itself failing.
 
 `Checks` accepts a skipped job only when `Plan` named a run, or when it is `New project` outside the template.
 

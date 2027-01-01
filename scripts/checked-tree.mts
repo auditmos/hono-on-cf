@@ -15,7 +15,12 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+/** GitHub's events for a pull request moved to another base, by a person or by a deleted branch. */
+const BASE_CHANGES = new Set(["base_ref_changed", "automatic_base_change_succeeded"]);
+const PAGE = 100;
+
 type PullRequest = {
+	number: number;
 	merged_at: string | null;
 	merge_commit_sha: string | null;
 	base: { ref: string; repo: { id: number } };
@@ -60,6 +65,12 @@ export function findCheckedRun({ commit, tree, branch }: Push, api: Api): number
 			head.repo?.id === base.repo.id,
 	);
 	if (!pull) return undefined;
+
+	// A new base starts no run, so the only one may be by the old base's ci.yml.
+	const events = api(`issues/${pull.number}/events?per_page=${PAGE}`) as { event: string }[];
+	if (events.length >= PAGE || events.some(({ event }) => BASE_CHANGES.has(event))) {
+		return undefined;
+	}
 
 	// All of them: a pull request of the same commit into another branch has a run here too, by
 	// that branch's ci.yml, and nothing tells the two apart.

@@ -15,6 +15,7 @@ const REPOSITORY = { id: 1 };
 const FORK = { id: 2 };
 
 const mergedPull = {
+	number: 7,
 	merged_at: "2027-01-01T00:00:00Z",
 	merge_commit_sha: COMMIT,
 	base: { ref: "main", repo: REPOSITORY },
@@ -34,12 +35,14 @@ const proof = { name: artifactName(TREE), expired: false, workflow_run: { id: 10
 /** GitHub after a merge whose tree was checked, but for what is given. */
 function github({
 	pulls = [mergedPull] as object[],
+	events = [{ event: "merged" }] as object[],
 	runs = [passedRun] as object[],
 	total = runs.length,
 	artifacts = [proof] as object[],
 } = {}): Api {
 	const answers: Record<string, unknown> = {
 		[`commits/${COMMIT}/pulls`]: pulls,
+		"issues/7/events?per_page=100": events,
 		[`actions/workflows/ci.yml/runs?head_sha=${HEAD}&per_page=100`]: {
 			total_count: total,
 			workflow_runs: runs,
@@ -75,6 +78,20 @@ describe("findCheckedRun", () => {
 		// Alone, and beside one that passed: that one may be by a side branch's ci.yml.
 		expect(findCheckedRun(PUSH, github({ runs: [{ ...passedRun, ...changes }] }))).toBeUndefined();
 		expect(findCheckedRun(PUSH, github({ runs: [passedRun, other] }))).toBeUndefined();
+	});
+
+	// Opened into a side branch, it ran that branch's ci.yml, and the new base started no run.
+	it.each(["base_ref_changed", "automatic_base_change_succeeded"])(
+		"finds nothing for a pull request that was moved to main: %s",
+		(event) => {
+			const events = [{ event }, { event: "merged" }];
+			expect(findCheckedRun(PUSH, github({ events }))).toBeUndefined();
+		},
+	);
+
+	it("finds nothing when it may not see every event of the pull request", () => {
+		const events = Array.from({ length: 100 }, () => ({ event: "labeled" }));
+		expect(findCheckedRun(PUSH, github({ events }))).toBeUndefined();
 	});
 
 	it.each<[string, Parameters<typeof github>[0]]>([
@@ -214,6 +231,7 @@ describe("the command", () => {
 	it("writes the run that checked this tree", () => {
 		const answers = {
 			[`commits/${commit}/pulls`]: [{ ...mergedPull, merge_commit_sha: commit }],
+			"issues/7/events*": [{ event: "merged" }],
 			"actions/workflows/ci.yml/runs*": {
 				total_count: 1,
 				workflow_runs: [{ ...passedRun, head_commit: { tree_id: tree } }],
