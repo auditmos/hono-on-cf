@@ -36,9 +36,10 @@ Vitest runs three workers on the runner's four cores, beside its own process tha
 
 `scripts/checked-tree.mts` decides, in the job `Plan`, and only on a push.
 
-- A run that passes ends with an artifact named `checks-passed-<tree>`. On a pull request the checkout is the merge with `main`, so that is the tree that was tested.
-- After a merge, `Plan` looks for the artifact of the tree that was pushed. It counts when its run is of `ci.yml`, came from a pull request or from a bot's dispatch on its branch, finished, succeeded, is not a fork's, and its branch's own tree is the same one too. A run names its artifact itself, and a branch can rewrite `ci.yml`; with the branch's tree equal, the `ci.yml` that ran is the one that was merged.
-- Anything else runs the full checks: no artifact, an expired one (14 days), a tree that differs by one byte, a branch that was behind `main`, a request to GitHub that fails, `Plan` itself failing.
+- A pull request's run that passes ends with an artifact named `checks-passed-<tree>`. Its checkout is the merge with `main`, so that is the tree that was tested.
+- After a merge, `Plan` looks for the artifact of the tree that was pushed. It counts when its run is a pull request's run of `ci.yml`, finished, succeeded, is not a fork's, its branch's own tree is the same one too, and every other CI run of that commit passed as well.
+- The last two are there because a run names its artifact itself. A branch with a rewritten `ci.yml` has another tree. A pull request into such a branch runs the rewritten file, which the API does not show; but the pull request into `main` has a run of the same commit, and that one has to have passed.
+- Anything else runs the full checks: no artifact, an expired one (14 days), a tree that differs by one byte, a branch that was behind `main`, a bot's pull request (its own run waits for an approval), a request to GitHub that fails, `Plan` itself failing.
 
 `Checks` accepts a skipped job only when `Plan` named a run, or when it is `New project` outside the template.
 

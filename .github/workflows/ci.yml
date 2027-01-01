@@ -195,14 +195,14 @@ jobs:
       # merge with main, so this is the tree that was tested, not the branch's own.
       - name: Name the tree that passed
         id: tree
-        if: github.event_name != 'push'
+        if: github.event_name == 'pull_request'
         run: |
           name="$(node scripts/checked-tree.mts name)"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "$name" > "$RUNNER_TEMP/checks-passed.txt"
 
       - name: Record it
-        if: github.event_name != 'push'
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.tree.outputs.name }}

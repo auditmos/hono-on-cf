@@ -168,7 +168,7 @@ describe("CI workflow", () => {
 		expect(checks["continue-on-error"]).toBeUndefined();
 	});
 
-	it("records a tree as passed after the verdict, and never from a push", () => {
+	it("records a tree as passed after the verdict, and only on a pull request", () => {
 		const steps: WorkflowStep[] = ci.jobs.checks.steps;
 		const verdict = steps.findIndex((step) => step.run === "node scripts/checked-tree.mts verdict");
 		const record = steps.findIndex((step) => step.uses?.startsWith("actions/upload-artifact@"));
@@ -177,7 +177,7 @@ describe("CI workflow", () => {
 		expect(record).toBeGreaterThan(verdict);
 		// A condition without always() or failure() needs the verdict before it to have passed.
 		for (const step of steps.slice(verdict + 1))
-			expect(step.if).toBe("github.event_name != 'push'");
+			expect(step.if).toBe("github.event_name == 'pull_request'");
 	});
 
 	it("checks the template as a new project too, in this repository alone", () => {

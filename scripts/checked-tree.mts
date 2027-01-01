@@ -17,9 +17,6 @@ import { pathToFileURL } from "node:url";
 
 const CI_WORKFLOW = ".github/workflows/ci.yml";
 
-/** What runs the checks of a pull request: itself, or a bot that starts CI on its branch. */
-const PULL_REQUEST_EVENTS = new Set(["pull_request", "workflow_dispatch"]);
-
 type Artifact = {
 	name: string;
 	expired: boolean;
@@ -32,6 +29,7 @@ type WorkflowRun = {
 	event: string;
 	status: string;
 	conclusion: string | null;
+	head_sha: string;
 	head_commit: { tree_id: string } | null;
 };
 
@@ -40,6 +38,23 @@ export type Api = (path: string) => unknown;
 
 /** The artifact a passed run leaves, named after the git tree it checked. */
 export const artifactName = (tree: string): string => `checks-passed-${tree}`;
+
+const passed = (run: WorkflowRun): boolean =>
+	run.status === "completed" && run.conclusion === "success";
+
+/**
+ * True when no CI run of this commit failed or is still going. A pull request into a branch with a
+ * rewritten ci.yml runs that ci.yml, and the API does not say so; the run of the pull request into
+ * main is then in this list beside it, and has to have passed as well.
+ */
+function everyRunPassed(commit: string, api: Api): boolean {
+	const { total_count, workflow_runs } = api(
+		`actions/workflows/ci.yml/runs?head_sha=${commit}&per_page=100`,
+	) as { total_count: number; workflow_runs: WorkflowRun[] };
+	return (
+		workflow_runs.length > 0 && workflow_runs.length === total_count && workflow_runs.every(passed)
+	);
+}
 
 /** The run that passed CI on exactly this tree, if there is one. Throws when GitHub cannot say. */
 export function findCheckedRun(tree: string, api: Api): number | undefined {
@@ -56,12 +71,11 @@ export function findCheckedRun(tree: string, api: Api): number | undefined {
 		const run = api(`actions/runs/${source.id}`) as WorkflowRun;
 		if (
 			run.path === CI_WORKFLOW &&
-			PULL_REQUEST_EVENTS.has(run.event) &&
-			run.status === "completed" &&
-			run.conclusion === "success" &&
-			// The run names its artifact itself, and a branch can rewrite ci.yml. With the branch's own
-			// tree equal too, the ci.yml that ran is the one that was merged.
-			run.head_commit?.tree_id === tree
+			run.event === "pull_request" &&
+			passed(run) &&
+			// The run names its artifact itself, so the branch has to have this very tree too.
+			run.head_commit?.tree_id === tree &&
+			everyRunPassed(run.head_sha, api)
 		) {
 			return run.id;
 		}
